@@ -90,7 +90,7 @@ pub fn adjust_thickness(image: &BinaryImage, radius: i32) -> Result<BinaryImage,
     let mut output = Vec::with_capacity(image.bgra.len());
     for y in 0..height as i32 {
         for x in 0..width as i32 {
-            let mut value = radius > 0;
+            let mut value = radius < 0;
             'neighbors: for dy in -r..=r {
                 for dx in -r..=r {
                     if dx * dx + dy * dy > r * r { continue; }
