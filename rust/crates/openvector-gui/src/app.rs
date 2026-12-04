@@ -453,6 +453,17 @@ impl OpenVectorApp {
         value["stampMinimumPixels"] = json!(self.stamp_minimum_pixels);
         value["stampInvert"] = json!(self.stamp_invert);
         value["stampThicknessPixels"] = json!(self.stamp_thickness_pixels);
+        if self.stamp_mode {
+            // Stamp input is already reduced to two opaque colors. Keep the
+            // vectorizer on its graphic/two-color path and make the page white.
+            value["category"] = json!(1);
+            value["quality"] = json!(0);
+            value["antiAlias"] = json!(false);
+            value["paletteMode"] = json!(0);
+            value["palette"] = json!([]);
+            value["backgroundMode"] = json!(1);
+            value["background"] = json!([1.0, 1.0, 1.0, 1.0]);
+        }
         value["extension"] = json!(self.document.as_ref().and_then(|doc| doc.filename.extension()).and_then(|ext| ext.to_str()).unwrap_or(""));
         value
     }
