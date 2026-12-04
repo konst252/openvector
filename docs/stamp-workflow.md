@@ -57,7 +57,7 @@ Turn monochrome and near-monochrome raster artwork into a clean, black, transpar
 
 - The existing OpenVector engine is a multi-stage image classification, segmentation, contour smoothing and curve-fitting pipeline. It does not expose Inkscape's brightness threshold, speckle, smooth-corners and optimize controls as direct one-to-one settings.
 - The current SVG writer emits multiple path elements for regions; the focused export needs a dedicated compound-path writer and tests for holes/counters.
-- The current raster input decoder supports raster formats; PDF input/page rasterization is a separate capability that must be added and tested.
+- The repository contains a PDF vector exporter, but the image-input decoder currently accepts PNG, BMP, JPEG, GIF and TIFF only. PDF page rasterization/import is a separate capability that must be added and tested.
 - Preserve the existing engine and unrelated code until the focused workflow is verified. Hide unused features from the main UI rather than deleting shared processing components prematurely.
 
 ## Acceptance checks
