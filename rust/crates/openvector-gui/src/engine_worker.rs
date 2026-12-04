@@ -427,7 +427,7 @@ fn presentation(document: &ImageDocument, filename: &Path, origin: SourceOrigin,
 }
 
 fn export(document: &mut ImageDocument, path: &Path, options: &Value, stamp_mode: bool, cancelled: &AtomicBool, events: &mpsc::Sender<Event>) -> Result<(), String> {
-    if stamp_mode && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("svg")) {
+    if stamp_mode && path.extension().is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("svg")) {
         if cancelled.load(Ordering::Acquire) { return Err(CANCEL_TASK.into()); }
         let state = document.state();
         let geometry = document.presentation_geometry();
