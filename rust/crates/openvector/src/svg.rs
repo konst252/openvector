@@ -170,6 +170,36 @@ mod tests {
     }
 
     #[test]
+    fn stamp_export_keeps_nested_counter_and_inner_black_island() {
+        let mut geometry = FittedGeometry {
+            cubic_storage_slots: 0,
+            cubics: vec![],
+            nodes: vec![],
+            regions: vec![],
+        };
+        for (layer, bgra) in [[0,0,0,255], [255,255,255,255], [0,0,0,255]].into_iter().enumerate() {
+            let lo = layer as f64 * 2.0;
+            let hi = 12.0 - lo;
+            let base = geometry.nodes.len();
+            let parent = layer as i32 - 1;
+            geometry.nodes.extend([(lo,lo),(hi,lo),(hi,hi),(lo,hi)].map(|(x,y)| FitNode { x,y,kind:0,cubic:-1 }));
+            geometry.regions.push(FitRegion {
+                bgra, pixel_count: 1, color_index: layer as i32, parent,
+                contour: (base..base+4).collect(), boundary: vec![],
+                edges: (0..4).map(|index| {
+                    let next=(index+1)%4;
+                    [index as i64,0,parent as i64,(base+index) as i64,(base+next) as i64,index as i64,next as i64]
+                }).collect(),
+            });
+        }
+        let input = VectorOutputInput::new(&geometry, 12, 12);
+        let svg = export_stamp_svg(&input).unwrap();
+        assert_eq!(svg.matches("<path ").count(), 1);
+        assert_eq!(svg.matches(" M ").count(), 3);
+        assert!(svg.contains("fill-rule=\"evenodd\""));
+    }
+
+    #[test]
     fn cutout_backing_preserves_hidden_and_translucent_descendants() {
         let mut geometry = FittedGeometry {
             cubic_storage_slots: 0,
