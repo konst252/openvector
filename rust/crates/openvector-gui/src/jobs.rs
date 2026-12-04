@@ -70,6 +70,8 @@ pub struct DocumentView {
 pub enum Command {
     Open { path: PathBuf, settings: Value },
     PasteImage { bytes: Arc<Vec<u8>>, directory: PathBuf, settings: Value },
+    /// Rebuild the current source from its retained original bytes using stamp controls.
+    ApplyStampSettings(Value),
     Reset(Value),
     Commit(Value),
     /// One-time Mode admission, before the selected processing/navigation command.
