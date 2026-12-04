@@ -58,6 +58,7 @@ pub mod settings_profile;
 pub mod shadow_classification;
 pub mod smoothing;
 pub mod smoothing_repair;
+pub mod stamp_trace;
 pub mod source_history;
 pub mod subpixel;
 pub mod svg;
