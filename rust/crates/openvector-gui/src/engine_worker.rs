@@ -20,6 +20,7 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
     let mut filename = PathBuf::new();
     let mut origin = SourceOrigin::Path;
     let mut has_alpha = false;
+    let mut stamp_mode = false;
     let mut source = None;
     let mut display = DisplayScene::default();
     move |command| {
@@ -40,7 +41,7 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
                 openvector::document_controls::read_document_settings(&settings).map_err(|error| error.to_string())?;
                 document.reset(); document.commit_settings(&settings)?;
                 committed_count = input_count(&settings, committed_count);
-                source = None; filename.clear(); has_alpha = false; source_changed = true; Ok(())
+                source = None; filename.clear(); has_alpha = false; stamp_mode = false; source_changed = true; Ok(())
             })(),
             Command::Commit(settings) => document.commit_settings(&settings).map(|()| {
                 committed_count = input_count(&settings, committed_count);
@@ -62,6 +63,7 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
             Command::Open { path, settings } => (|| {
                 let bytes = std::fs::read(&path).map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
                 let retained = document.state().original.width != 0;
+                stamp_mode = settings["stampMode"].as_bool().unwrap_or(false);
                 has_alpha = admit_source(&mut document, &bytes, &path, &settings, &cancelled)?;
                 if retained { committed_count = input_count(&settings, committed_count); }
                 filename = path; origin = SourceOrigin::Path; source_changed = true;
@@ -70,6 +72,7 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
             Command::PasteImage { bytes, directory, settings } => (|| {
                 let suggested = directory.join("clipboard.png");
                 let retained = document.state().original.width != 0;
+                stamp_mode = settings["stampMode"].as_bool().unwrap_or(false);
                 let alpha = admit_source(&mut document, &bytes, &suggested, &settings, &cancelled)
                     .map_err(|error| if error == CANCEL_TASK { error } else { format!("Cannot paste image: {error}") })?;
                 if retained { committed_count = input_count(&settings, committed_count); }
@@ -118,7 +121,7 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
                 _ => Err(format!("Unknown background editing action: {action}")),
             },
             Command::Export { path, options } => {
-                let result = export(&mut document, &path, &options, &cancelled, &events);
+                let result = export(&mut document, &path, &options, stamp_mode, &cancelled, &events);
                 #[cfg(target_os = "wasi")]
                 let result = result.and_then(|()| crate::browser::download(&path));
                 result
@@ -133,7 +136,7 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
                 let prepared = (|| {
                     if cancelled.load(Ordering::Acquire) { return Err(CANCEL_TASK.into()); }
                     let file = crate::drag_result::DragFile::create(&directory, &filename, format)?;
-                    export(&mut document, file.path(), &options, &cancelled, &events)?;
+                    export(&mut document, file.path(), &options, stamp_mode, &cancelled, &events)?;
                     if cancelled.load(Ordering::Acquire) { return Err(CANCEL_TASK.into()); }
                     Ok(Arc::new(file))
                 })();
@@ -423,7 +426,18 @@ fn presentation(document: &ImageDocument, filename: &Path, origin: SourceOrigin,
         } })
 }
 
-fn export(document: &mut ImageDocument, path: &Path, options: &Value, cancelled: &AtomicBool, events: &mpsc::Sender<Event>) -> Result<(), String> {
+fn export(document: &mut ImageDocument, path: &Path, options: &Value, stamp_mode: bool, cancelled: &AtomicBool, events: &mpsc::Sender<Event>) -> Result<(), String> {
+    if stamp_mode && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("svg")) {
+        if cancelled.load(Ordering::Acquire) { return Err(CANCEL_TASK.into()); }
+        let state = document.state();
+        let geometry = document.presentation_geometry();
+        let geometry = geometry.as_ref().ok_or("Сначала завершите трассировку макета штампа.")?;
+        let input = VectorOutputInput::new(geometry, state.original.width as i64, state.original.height as i64);
+        let svg = openvector::svg::export_stamp_svg(&input).map_err(|error| error.to_string())?;
+        if cancelled.load(Ordering::Acquire) { return Err(CANCEL_TASK.into()); }
+        std::fs::write(path, svg).map_err(|error| format!("Cannot save {}: {error}", path.display()))?;
+        return Ok(());
+    }
     let options = read_export_options(options, ExportOptions::default()).map_err(|error| error.to_string())?;
     let mut environment = DocumentExportEnvironment::default();
     if path.extension().is_some_and(|extension| extension == "emf") {
