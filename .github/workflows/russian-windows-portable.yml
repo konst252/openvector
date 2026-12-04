@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - russian-localization
+      - stamp-workflow
 
 permissions:
   contents: read
