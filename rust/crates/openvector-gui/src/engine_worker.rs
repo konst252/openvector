@@ -2,7 +2,7 @@ use std::{path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, Ordering}, mps
 use std::time::Duration;
 use openvector::{batch_queue::OverwriteDecision, batch_runner::{BatchRunner, BatchEvent},
     export_options::{read_export_options, ExportOptions}, image_document::{ImageDocument, DocumentProgress, DocumentSnapshot, DocumentObserver, DocumentExportEnvironment, CANCEL_TASK},
-    image_input::{decode_image, resolve_image_filename}, pixel_input::quantize_qcolor_channels,
+    image_input::{decode_image, resolve_image_filename}, pixel_input::quantize_qcolor_channels, stamp_trace::{prepare_stamp_bgra, StampTraceOptions},
     vector_output::VectorOutputInput};
 use serde_json::{Value, json};
 use crate::{jobs::{Bitmap, Command, DocumentView, Event, SourceOrigin}, viewer::paint::Scene};
@@ -263,12 +263,26 @@ fn admit_source(document: &mut ImageDocument, bytes: &[u8], name: &Path, setting
     if cancelled.load(Ordering::Acquire) { return Err(CANCEL_TASK.into()); }
     let decoded = decode_image(bytes).map_err(|error| error.to_string())?;
     if cancelled.load(Ordering::Acquire) { return Err(CANCEL_TASK.into()); }
+    let stamp_mode = settings["stampMode"].as_bool().unwrap_or(false);
+    let (bgra, has_alpha) = if stamp_mode {
+        let options = StampTraceOptions {
+            threshold: settings["stampThreshold"].as_i64().unwrap_or(128).clamp(0, 255) as u8,
+            minimum_component_pixels: settings["stampMinimumPixels"].as_u64().unwrap_or(0).min(1_000_000) as usize,
+            invert: settings["stampInvert"].as_bool().unwrap_or(false),
+            thickness_pixels: settings["stampThicknessPixels"].as_i64().unwrap_or(0).clamp(-32, 32) as i32,
+        };
+        let prepared = prepare_stamp_bgra(decoded.width, decoded.height, &decoded.bgra, options)?;
+        (prepared.bgra, false)
+    } else {
+        (decoded.bgra, decoded.has_alpha)
+    };
+    if cancelled.load(Ordering::Acquire) { return Err(CANCEL_TASK.into()); }
     let resolved = resolve_image_filename(&name.to_string_lossy());
     let retained = document.state().original.width != 0;
-    document.set_source(decoded.width, decoded.height, &decoded.bgra, decoded.has_alpha, resolved.shadow_control as f64)?;
+    document.set_source(decoded.width, decoded.height, &bgra, has_alpha, resolved.shadow_control as f64)?;
     if retained { document.commit_settings(settings)?; }
     document.clear_committed_palette();
-    Ok(decoded.has_alpha)
+    Ok(has_alpha)
 }
 
 fn input_count(input: &Value, fallback: i32) -> i32 {
