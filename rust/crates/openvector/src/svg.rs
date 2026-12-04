@@ -22,6 +22,73 @@ pub fn serialize_svg(input: &VectorOutputInput<'_>, output: &mut dyn TextOutput)
     writer.output.write("\n</svg>\n", true)
 }
 
+/// Export a monochrome stamp as one compound SVG path.
+pub fn export_stamp_svg(input: &VectorOutputInput<'_>) -> Result<String, VectorOutputError> {
+    collect_text(|output| serialize_stamp_svg(input, output))
+}
+
+pub fn serialize_stamp_svg(input: &VectorOutputInput<'_>, output: &mut dyn TextOutput) -> Result<(), VectorOutputError> {
+    let mut stamp_input = *input;
+    stamp_input.layout = crate::export_options::Layout::Cutouts;
+    stamp_input.thin_stroke = false;
+    let options = read_vector_output(&stamp_input, "Stamp SVG")?;
+    output.write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n", true)?;
+    output.write(&format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}pt\" height=\"{}pt\" viewBox=\"0 0 {} {}\">\n",
+        options.output_width, options.output_height, options.width, options.height), false)?;
+    let mut writer = StampSvgWriter { output, coordinates: HashMap::new() };
+    writer.output.write("<path fill=\"#000000\" fill-rule=\"evenodd\" d=\"", false)?;
+    walk_vector_output(stamp_input.geometry, &options, &mut writer)?;
+    writer.output.write("\"/>\n</svg>\n", true)
+}
+
+struct StampSvgWriter<'a> {
+    output: &'a mut dyn TextOutput,
+    coordinates: HashMap<u64, String>,
+}
+impl StampSvgWriter<'_> {
+    fn coordinate(&mut self, value: f64) -> &str {
+        let key = if value == 0.0 { 0 } else { value.to_bits() };
+        self.coordinates.entry(key).or_insert_with(|| stream_fixed_decimal(value, 2))
+    }
+    fn point(&mut self, x: f64, y: f64) -> String {
+        let mut point = self.coordinate(x).to_owned();
+        point.push(' ');
+        point.push_str(self.coordinate(y));
+        point
+    }
+    fn start(&mut self, kind: u8) -> Result<(), VectorOutputError> {
+        if kind == START_HOLE { self.output.write(" Z", false)?; }
+        if kind != START_CONTINUE { self.output.write(" M", false)?; }
+        Ok(())
+    }
+}
+impl VectorWriter for StampSvgWriter<'_> {
+    type Error = VectorOutputError;
+    fn progress(&mut self, percent: i32) -> Result<(), Self::Error> { self.output.progress(percent) }
+    fn accept_color(&mut self, color: &[u8; 4]) -> bool {
+        color[3] > 10 && color[0] < 128 && color[1] < 128 && color[2] < 128
+    }
+    fn begin_shape(&mut self, _: &[u8; 4], _: bool) -> Result<(), Self::Error> { Ok(()) }
+    fn end_shape(&mut self, _: &[u8; 4], _: bool) -> Result<(), Self::Error> { self.output.write(" Z", false) }
+    fn line(&mut self, start: &FitNode, end: &FitNode, kind: u8) -> Result<(), Self::Error> {
+        self.start(kind)?;
+        let point = self.point(start.x, start.y);
+        self.output.write(&format!(" {point} L"), false)?;
+        let point = self.point(end.x, end.y);
+        self.output.write(&format!(" {point}"), false)
+    }
+    fn cubic(&mut self, curve: &[f64; 8], kind: u8, _: bool) -> Result<(), Self::Error> {
+        self.start(kind)?;
+        let point = self.point(curve[0], curve[1]);
+        self.output.write(&format!(" {point} C"), false)?;
+        for index in [2, 4, 6] {
+            let point = self.point(curve[index], curve[index + 1]);
+            self.output.write(&format!(" {point}"), false)?;
+        }
+        Ok(())
+    }
+}
+
 struct SvgWriter<'a> { output: &'a mut dyn TextOutput, thin: bool, coordinates: HashMap<u64, String> }
 impl SvgWriter<'_> {
     fn coordinate(&mut self, value: f64) -> &str {
@@ -70,6 +137,32 @@ mod tests {
     use super::*;
     use crate::contour_fitting::{FitRegion, FittedGeometry};
     use crate::export_options::Layout;
+
+    #[test]
+    fn stamp_export_uses_one_black_compound_path_without_background() {
+        let mut geometry = FittedGeometry {
+            cubic_storage_slots: 0,
+            cubics: vec![],
+            nodes: vec![],
+            regions: vec![],
+        };
+        geometry.nodes.extend([(1.0,1.0),(9.0,1.0),(9.0,9.0),(1.0,9.0)].map(|(x,y)| FitNode { x,y,kind:0,cubic:-1 }));
+        geometry.regions.push(FitRegion {
+            bgra: [0,0,0,255], pixel_count: 64, color_index: 0, parent: -1,
+            contour: (0..4).collect(), boundary: vec![],
+            edges: (0..4).map(|index| {
+                let next=(index+1)%4;
+                [index as i64,0,-1,index as i64,next as i64,index as i64,next as i64]
+            }).collect(),
+        });
+        let input = VectorOutputInput::new(&geometry, 10, 10);
+        let svg = export_stamp_svg(&input).unwrap();
+        assert_eq!(svg.matches("<path ").count(), 1);
+        assert!(svg.contains("fill=\"#000000\""));
+        assert!(svg.contains("fill-rule=\"evenodd\""));
+        assert!(!svg.contains("<image"));
+        assert!(!svg.contains("<g "));
+    }
 
     #[test]
     fn cutout_backing_preserves_hidden_and_translucent_descendants() {
