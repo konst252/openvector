@@ -78,10 +78,10 @@ pub(super) struct Workflows {
 impl Workflows {
     pub(super) fn new(preferences: &Preferences, cx: &mut Context<OpenVectorApp>) -> Result<Self, String> {
         let profile_path = preferences.path.with_file_name("profiles.json");
-        let profiles = SavedAdvancedProfiles::read_file(&profile_path).map_err(|error| format!("Cannot load saved profiles {}: {error} The file was not changed. Repair it, or move it aside to start with defaults, then restart OpenVector.", profile_path.display()))?;
+        let profiles = SavedAdvancedProfiles::read_file(&profile_path).map_err(|error| format!("Не удалось загрузить сохранённые профили {}: {error}. Файл не изменён. Исправьте его или переместите в другое место, чтобы начать с настройками по умолчанию, затем перезапустите OpenVector.", profile_path.display()))?;
         let bitmap = BitmapSize::new(preferences.bitmap_scale)?;
         let suggestion = suggested_profile_name(&profiles);
-        Ok(Self { profiles, profile_path, profile_name: cx.new(|cx| TextField::new("Settings name", suggestion, cx)), fields: Vec::new(), bitmap,
+        Ok(Self { profiles, profile_path, profile_name: cx.new(|cx| TextField::new("Название настроек", suggestion, cx)), fields: Vec::new(), bitmap,
             palette: PaletteRuntime::default(), palette_count: preferences.selected.palette_color_count as f64, recommended_background_mode: preferences.selected.recommended_background_mode,
             inactive_palette: PaletteRuntime::default(), eyedropper: None, picker: Hsv { h: 0.0, s: 0.0, v: 0.0 }, picker_bounds: [Bounds::default(); 2], picker_drag: None,
             thumbnails: HashMap::new(), released_images: Vec::new(), batch_result: None, thumbnail_pending: HashMap::new(), thumbnail_request: 0, flatten: false, disclosures: [false; 5] })
@@ -149,15 +149,15 @@ impl OpenVectorApp {
     fn open_picker(&mut self, form: Form, [b, g, r, a]: [f32; 4], window: &mut Window, cx: &mut Context<Self>) {
         self.workflows.picker = Hsv::from_rgb([r, g, b]);
         self.workflows.picker_drag = None;
-        self.form(form, &[("Hex", to_hex([r, g, b])), ("Opacity", format!("{:.0}", a * 100.0))], window, cx);
+        self.form(form, &[("HEX-код", to_hex([r, g, b])), ("Непрозрачность", format!("{:.0}", a * 100.0))], window, cx);
         // Typing only repaints the field; repaint the swatch and square with it.
         // The subscription ends when the dialog drops the field entity.
         if let Some(field) = self.workflows.fields.first() { cx.observe(field, |_, _, cx| cx.notify()).detach(); }
     }
     /// The picker's colour as RGBA, validated from its two fields.
     fn picked(&self, cx: &Context<Self>) -> Result<[f32; 4], String> {
-        let [r, g, b] = parse_hex(&self.field(0, cx)).ok_or("Enter a hex color such as #1C4FD8.")?;
-        let a = parse_percent(&self.field(1, cx)).ok_or("Enter an opacity from 0 to 100.")?;
+        let [r, g, b] = parse_hex(&self.field(0, cx)).ok_or("Введите цвет в HEX-формате, например #1C4FD8.")?;
+        let a = parse_percent(&self.field(1, cx)).ok_or("Введите непрозрачность от 0 до 100.")?;
         Ok([r, g, b, a])
     }
     /// The colour the picker shows: the typed hex when valid, keeping the
@@ -204,7 +204,7 @@ impl OpenVectorApp {
     /// nor builds rows; the preview cache follows history membership regardless.
     pub(super) fn recent_panel(&self, cx: &Context<Self>) -> Div {
         div().flex().flex_col().gap_2()
-            .child(self.disclosure("recent-images-disclosure", Disclosure::RecentImages, "Recent images", cx))
+            .child(self.disclosure("recent-images-disclosure", Disclosure::RecentImages, "Недавние изображения", cx))
             .when(self.workflows.expanded(Disclosure::RecentImages), |panel| {
                 let files = self.preferences.sources.snapshot();
                 panel.children(files["files"].as_array().expect("source-history files").iter().enumerate().map(|(index, file)| {
@@ -214,19 +214,19 @@ impl OpenVectorApp {
                         .child(self.control(format!("recent-{index}"), path.file_name().unwrap_or_default().to_string_lossy().into_owned(), !self.busy, false, Action::Recent(path), cx))
                         .child(div().text_color(rgb(theme::MUTED)).child(file["description"].as_str().unwrap_or("").to_string()))
                 }))
-                .child(self.control("clear-recent", "Clear recent images", !self.busy, false, Action::Workflow(WorkflowAction::ClearSources), cx))
+                .child(self.control("clear-recent", "Очистить недавние изображения", !self.busy, false, Action::Workflow(WorkflowAction::ClearSources), cx))
             })
-            .child(self.disclosure("recent-folders-disclosure", Disclosure::RecentFolders, "Recent folders", cx))
+            .child(self.disclosure("recent-folders-disclosure", Disclosure::RecentFolders, "Недавние папки", cx))
             .when(self.workflows.expanded(Disclosure::RecentFolders), |panel| {
                 let directories = self.preferences.directories.snapshot();
                 panel.children(directories["directories"].as_array().expect("source-history directories").iter().enumerate().map(|(index, directory)| {
                     let path = PathBuf::from(directory.as_str().expect("source directory"));
                     div().flex().flex_col().gap_1().child(path.display().to_string())
                         .child(div().flex().gap_1()
-                            .child(self.control(format!("browse-directory-{index}"), "Browse", !self.busy, false, Action::Workflow(WorkflowAction::BrowseDirectory(path.clone())), cx))
-                            .child(self.control(format!("open-directory-{index}"), "Open folder", !self.busy, false, Action::Workflow(WorkflowAction::OpenDirectory(path)), cx)))
+                            .child(self.control(format!("browse-directory-{index}"), "Обзор", !self.busy, false, Action::Workflow(WorkflowAction::BrowseDirectory(path.clone())), cx))
+                            .child(self.control(format!("open-directory-{index}"), "Открыть папку", !self.busy, false, Action::Workflow(WorkflowAction::OpenDirectory(path)), cx)))
                 }))
-                .child(self.control("clear-directories", "Clear recent folders", !self.busy, false, Action::Workflow(WorkflowAction::ClearDirectories), cx))
+                .child(self.control("clear-directories", "Очистить недавние папки", !self.busy, false, Action::Workflow(WorkflowAction::ClearDirectories), cx))
             })
     }
     /// Mode page groups in native order: Recent Basic Settings (window+0x130),
@@ -236,27 +236,27 @@ impl OpenVectorApp {
     pub(super) fn mode_settings_panel(&self, cx: &Context<Self>) -> Div {
         let recent = self.preferences.recent_basic.visible_entries();
         div().flex().flex_col().gap_2()
-            .child(self.disclosure("recent-basic-disclosure", Disclosure::RecentBasicSettings, "Recent Basic Settings", cx))
+            .child(self.disclosure("recent-basic-disclosure", Disclosure::RecentBasicSettings, "Недавние базовые настройки", cx))
             .when(self.workflows.expanded(Disclosure::RecentBasicSettings), |panel| if recent.is_empty() {
-                panel.child(div().text_color(rgb(theme::MUTED)).child("No items in list"))
+                panel.child(div().text_color(rgb(theme::MUTED)).child("Список пуст"))
             } else {
                 panel.children(recent.iter().enumerate().map(|(index, entry)| self.control(format!("recent-basic-{index}"), entry.label.clone(),
                     !self.busy, false, Action::Workflow(WorkflowAction::ReplayRecentBasic(index)), cx).justify_start().truncate()))
             })
-            .child(self.disclosure("saved-advanced-disclosure", Disclosure::SavedAdvancedSettings, "Saved Advanced Settings", cx))
+            .child(self.disclosure("saved-advanced-disclosure", Disclosure::SavedAdvancedSettings, "Сохранённые расширенные настройки", cx))
             .when(self.workflows.expanded(Disclosure::SavedAdvancedSettings), |panel| panel.child(self.profile_rows(ProfileRows::Replay, cx)))
     }
     /// Save Settings (window+0x1d0) on advanced Export: the exact-name field
     /// with Save, then Rename and Delete per saved profile.
     pub(super) fn save_settings_panel(&self, cx: &Context<Self>) -> Div {
         div().flex().flex_col().gap_2()
-            .child(self.disclosure("save-settings-disclosure", Disclosure::SaveSettings, "Save Settings", cx))
+            .child(self.disclosure("save-settings-disclosure", Disclosure::SaveSettings, "Сохранить настройки", cx))
             .when(self.workflows.expanded(Disclosure::SaveSettings), |panel| panel.child(self.profile_save_row(cx)).child(self.profile_rows(ProfileRows::Manage, cx)))
     }
     /// Batch settings save, apply (Use), rename and delete profiles with the
     /// same draft and list as advanced Export.
     pub(super) fn batch_profiles_panel(&self, cx: &Context<Self>) -> Div {
-        div().flex().flex_col().gap_2().child(section("Saved settings")).child(self.profile_save_row(cx)).child(self.profile_rows(ProfileRows::Batch, cx))
+        div().flex().flex_col().gap_2().child(section("Сохранённые настройки")).child(self.profile_save_row(cx)).child(self.profile_rows(ProfileRows::Batch, cx))
     }
     /// Native SaveWidget: Save is enabled only for a nonempty name (checkNewName
     /// 0x41ada0); Enter in the field saves too.
@@ -264,19 +264,19 @@ impl OpenVectorApp {
         let named = !self.workflows.profile_name.read(cx).text.is_empty();
         // The text canvas has no intrinsic width; the row sizes it.
         div().flex().items_center().gap_1().child(div().flex_1().min_w_0().child(self.workflows.profile_name.clone()))
-            .child(self.control("profile-save", "Save", !self.busy && named, false, Action::Workflow(WorkflowAction::SaveProfile(false)), cx))
+            .child(self.control("profile-save", "Сохранить", !self.busy && named, false, Action::Workflow(WorkflowAction::SaveProfile(false)), cx))
     }
     fn profile_rows(&self, rows: ProfileRows, cx: &Context<Self>) -> Div {
         div().flex().flex_col().gap_2().children(self.workflows.profiles.snapshot().into_iter().enumerate().map(|(index, entry)| {
             let button = |id: &str, label: &'static str, action| self.control(format!("profile-{id}-{index}"), label, !self.busy, false, Action::Workflow(action), cx);
             let buttons = div().flex().flex_wrap().gap_1();
-            let manage = |buttons: Div| buttons.child(button("rename", "Rename", WorkflowAction::Rename(entry.name.clone())))
-                .child(button("delete", "Delete", WorkflowAction::DeleteProfile(entry.name.clone(), false)));
+            let manage = |buttons: Div| buttons.child(button("rename", "Переименовать", WorkflowAction::Rename(entry.name.clone())))
+                .child(button("delete", "Удалить", WorkflowAction::DeleteProfile(entry.name.clone(), false)));
             let buttons = match rows {
-                ProfileRows::Replay => buttons.child(button("play", "Play", WorkflowAction::ApplyProfile(entry.name.clone(), false)))
-                    .child(button("run", "Fast forward", WorkflowAction::ApplyProfile(entry.name.clone(), true))),
+                ProfileRows::Replay => buttons.child(button("play", "Применить", WorkflowAction::ApplyProfile(entry.name.clone(), false)))
+                    .child(button("run", "Применить и запустить", WorkflowAction::ApplyProfile(entry.name.clone(), true))),
                 ProfileRows::Manage => manage(buttons),
-                ProfileRows::Batch => manage(buttons.child(button("use", "Use", WorkflowAction::ApplyProfile(entry.name.clone(), false)))),
+                ProfileRows::Batch => manage(buttons.child(button("use", "Использовать", WorkflowAction::ApplyProfile(entry.name.clone(), false)))),
             };
             div().flex().flex_col().gap_1().border_b_1().border_color(rgb(theme::BORDER)).pb_2().child(entry.name).child(buttons)
         }))
@@ -293,7 +293,7 @@ impl OpenVectorApp {
     /// attempted after the whole session reset, even if either write fails.
     fn reset_application(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
         if self.busy || self.loading_source || !self.pending.is_empty() {
-            return Err("Wait for processing to finish before resetting the application.".into());
+            return Err("Дождитесь завершения обработки перед сбросом приложения.".into());
         }
         let mut selected = openvector::settings_profile::default_selected_profile();
         // The blank document commits zero RGBA before selected source metadata
@@ -407,7 +407,7 @@ impl OpenVectorApp {
         self.preferences.bitmap_scale = self.workflows.bitmap.scale; self.persist(cx);
     }
     pub(super) fn prepare_save(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
-        let path = match &command { Command::Export { path, .. } | Command::BitmapExport { path, .. } => path, _ => return Err("Choose a vector or bitmap export.".into()) };
+        let path = match &command { Command::Export { path, .. } | Command::BitmapExport { path, .. } => path, _ => return Err("Выберите экспорт вектора или растрового изображения.".into()) };
         if let Some(document) = self.document.as_ref().filter(|document| document.origin == SourceOrigin::Path) {
             // Canonical paths resolve symlinks but do not identify hardlinks.
             let aliases_source = path == &document.filename || match openvector::vector_file::same_file_identity(path, &document.filename) {
@@ -416,7 +416,7 @@ impl OpenVectorApp {
                 Err(error) => return Err(error.to_string()),
             };
             if aliases_source {
-                return Err("Cannot overwrite the source file. Choose another filename or directory.".into());
+                return Err("Нельзя перезаписать исходный файл. Выберите другое имя файла или папку.".into());
             }
         }
         let directory = path.parent().unwrap_or(std::path::Path::new("."));
@@ -433,7 +433,7 @@ impl OpenVectorApp {
             if self.error {
                 self.error = false;
                 self.status.clear();
-                self.status.push_str("Ready");
+                self.status.push_str("Готово");
             }
             match action {
                 WorkflowAction::OpenAccepted(path) => { self.close_dialog(window, cx); self.open_accepted(path, cx); },
@@ -463,7 +463,7 @@ impl OpenVectorApp {
                 },
                 // Colour and opacity share one picker dialog: hex, drag surfaces, opacity %.
                 WorkflowAction::PaintColor => {
-                    let color = self.document.as_ref().ok_or("Load an image before editing.")?.edit_color;
+                    let color = self.document.as_ref().ok_or("Перед редактированием загрузите изображение.")?.edit_color;
                     self.open_picker(Form::PaintColor, color, window, cx);
                 },
                 WorkflowAction::CommitPaintColor => {
@@ -473,7 +473,7 @@ impl OpenVectorApp {
                     self.enqueue(Command::Edit { action: "gesture", input: json!({"phase":"color","color":[b, g, r, a]}) }, None, cx);
                 },
                 WorkflowAction::Candidate(count) => {
-                    let palette = self.document.as_ref().and_then(|document| document.palettes.get(count)).filter(|palette| !palette.is_empty()).ok_or("Analyze the image before choosing a palette.")?;
+                    let palette = self.document.as_ref().and_then(|document| document.palettes.get(count)).filter(|palette| !palette.is_empty()).ok_or("Перед выбором палитры выполните анализ изображения.")?;
                     let colors = palette.chunks_exact(4).flat_map(|color| color.iter().rev().map(|channel| *channel as f64)).collect();
                     self.palette_command(PaletteCommand::Choose(colors), cx)?;
                     // Show the choice: segment with the new palette and stay here.
@@ -489,9 +489,9 @@ impl OpenVectorApp {
                 WorkflowAction::Numeric(key, value) => self.form(Form::Numeric(key), &[(key, value.to_string())], window, cx),
                 WorkflowAction::CommitNumeric => {
                     let Some(Dialog::Form(Form::Numeric(key))) = self.dialog.clone() else { return Ok(()); };
-                    let text = self.field(0, cx); let value = NumericLocale::default().integer(&text).ok_or("Enter a whole number.")?;
+                    let text = self.field(0, cx); let value = NumericLocale::default().integer(&text).ok_or("Введите целое число.")?;
                     let (low, high) = if key == "colorCount" { (2, if self.batch.is_some() && !self.settings.advanced { 12 } else { 24 }) } else if key == "minimumPixels" { (0, i32::MAX) } else { (1, 12) };
-                    if !(low..=high).contains(&value) { return Err(format!("Enter a number from {low} to {high}.")); }
+                    if !(low..=high).contains(&value) { return Err(format!("Введите число от {low} до {high}.")); }
                     self.close_dialog(window, cx);
                     if key == "colorCount" { self.palette_command(PaletteCommand::Count(value as f64), cx)?; }
                     else { self.change_setting(key, json!(value), cx); }
@@ -510,7 +510,7 @@ impl OpenVectorApp {
                     // A confirmed replacement returns focus to the control that asked.
                     if self.dialog.is_some() { self.close_dialog(window, cx); }
                 },
-                // Native rename (0x42b620) asks in a "Change Settings Label" input
+                // Native rename (0x42b620) asks in a "Изменить название настроек" input
                 // dialog that starts from the exact current label.
                 WorkflowAction::Rename(name) => self.form(Form::Rename(name.clone()), &[("Setting name", name)], window, cx),
                 WorkflowAction::RenameProfile(name, force) => {
@@ -529,13 +529,13 @@ impl OpenVectorApp {
                     else { self.workflows.profiles.remove(&name); self.save_profiles(cx)?; self.close_dialog(window, cx); }
                 },
                 WorkflowAction::ApplyProfile(name, run) | WorkflowAction::ApplyProfileAccepted(name, run) => {
-                    let selected = self.workflows.profiles.snapshot().into_iter().find(|entry| entry.name == name).ok_or("The selected profile no longer exists.")?.profile;
+                    let selected = self.workflows.profiles.snapshot().into_iter().find(|entry| entry.name == name).ok_or("Выбранный профиль больше не существует.")?.profile;
                     let profile = apply_advanced_profile(Some(&self.current_profile()), &selected, self.batch.is_some())?;
                     if !confirmed_profile && self.batch.is_none() {
                         let palette_changes = profile.settings.palette_mode != 2 && self.workflows.palette.customized;
                         let edits_change = run && self.document.as_ref().is_some_and(|document| document.has_applied_edits && document.stage_keys.segmentation != openvector::document_controls::document_segmentation_key(&profile.settings));
                         if palette_changes || edits_change {
-                            self.dialog = Some(Dialog::Form(Form::Confirm("Applying this profile will recalculate the image and replace customized colors or applied segmentation edits.".into(), WorkflowAction::ApplyProfileAccepted(name, run))));
+                            self.dialog = Some(Dialog::Form(Form::Confirm("Применение этого профиля приведёт к повторному расчёту изображения и заменит настроенные цвета или внесённые изменения сегментации.".into(), WorkflowAction::ApplyProfileAccepted(name, run))));
                             return Ok(());
                         }
                     }
@@ -560,7 +560,7 @@ impl OpenVectorApp {
                 // completed page; failure, Cancel or a palette mode the runner
                 // does not process leaves the replayed settings on Mode.
                 WorkflowAction::ReplayRecentBasic(index) => {
-                    let profile = apply_basic_profile(&self.preferences.recent_basic.visible_entries().get(index).ok_or("The selected recent settings no longer exist.")?.profile);
+                    let profile = apply_basic_profile(&self.preferences.recent_basic.visible_entries().get(index).ok_or("Выбранные недавние настройки больше не существуют.")?.profile);
                     self.settings = profile.settings.clone(); self.color_count = profile.color_count;
                     self.workflows.palette_count = profile.palette_color_count as f64;
                     self.workflows.recommended_background_mode = profile.recommended_background_mode;
@@ -568,7 +568,7 @@ impl OpenVectorApp {
                     self.leave_mode(Some(Command::Profile { profile, basic: true }), self.wizard.completed_page(&self.settings), cx);
                 },
                 WorkflowAction::Color(index) => {
-                    let color = self.settings.palette.get(index * 4..index * 4 + 4).ok_or("Choose an existing palette color.")?;
+                    let color = self.settings.palette.get(index * 4..index * 4 + 4).ok_or("Выберите существующий цвет палитры.")?;
                     let color = [color[0], color[1], color[2], color[3]];
                     self.open_picker(Form::Color(index), color, window, cx);
                 },
@@ -582,7 +582,7 @@ impl OpenVectorApp {
                 WorkflowAction::Palette(command) => { self.palette_command(command, cx)?; },
                 WorkflowAction::Eyedropper => {
                     let Some(Dialog::Form(Form::Color(index))) = self.dialog else { return Ok(()); };
-                    self.workflows.eyedropper = Some(index); self.close_dialog(window, cx); self.set_layer(0); self.status = "Click the source image to choose this palette color. Escape cancels.".into();
+                    self.workflows.eyedropper = Some(index); self.close_dialog(window, cx); self.set_layer(0); self.status = "Щёлкните по исходному изображению, чтобы выбрать этот цвет палитры. Esc — отмена.".into();
                 },
                 WorkflowAction::ToggleSave(bitmap) => {
                     let mode = usize::from(self.settings.advanced);
@@ -597,8 +597,8 @@ impl OpenVectorApp {
                     let mode = usize::from(self.settings.advanced);
                     let choice = if bitmap { &mut self.preferences.bitmap_save.choices[mode] } else { &mut self.preferences.quick_save.choices[mode] };
                     choice.expanded = true;
-                    let mut fields = vec![("Directory", choice.directory.to_string_lossy().into_owned()), ("Filename", choice.filename.clone())];
-                    if bitmap { let dimensions = self.workflows.bitmap.panes[mode]; fields.extend([("Width", dimensions[0].to_string()), ("Height", dimensions[1].to_string()), ("Percent", format!("{:.1}", self.workflows.bitmap.pane_scales[mode] * 100.0))]); }
+                    let mut fields = vec![("Папка", choice.directory.to_string_lossy().into_owned()), ("Имя файла", choice.filename.clone())];
+                    if bitmap { let dimensions = self.workflows.bitmap.panes[mode]; fields.extend([("Ширина", dimensions[0].to_string()), ("Высота", dimensions[1].to_string()), ("Проценты", format!("{:.1}", self.workflows.bitmap.pane_scales[mode] * 100.0))]); }
                     self.workflows.flatten = false; self.form(Form::Save(bitmap), &fields, window, cx); self.persist(cx);
                 },
                 WorkflowAction::SaveFormat(format) => {
@@ -608,8 +608,8 @@ impl OpenVectorApp {
                     self.persist(cx);
                 },
                 WorkflowAction::SaveFolder => {
-                    let field = self.workflows.fields.first().cloned().ok_or("Open the save dialog first.")?;
-                    let prompt = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Save folder".into()) });
+                    let field = self.workflows.fields.first().cloned().ok_or("Сначала откройте диалог сохранения.")?;
+                    let prompt = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Папка для сохранения".into()) });
                     cx.spawn(async move |this, cx| {
                         let result = prompt.await;
                         let _ = this.update(cx, |app, cx| match result {
@@ -645,8 +645,8 @@ impl OpenVectorApp {
                     let format = choice.choices[mode].format.clone(); choice.configure(mode, &format, &directory, &filename)?;
                     let path = choice.target(mode)?; let format = choice.choices[mode].format.clone();
                     let command = if bitmap {
-                        let document = self.document.as_ref().ok_or("Open and vectorize an image before saving.")?;
-                        if format != "png" && document.source_alpha_type != 0 && self.settings.background_mode == 0 && !self.workflows.flatten { return Err("This format may discard transparency. Select Confirm flattening before saving, or choose PNG.".into()); }
+                        let document = self.document.as_ref().ok_or("Перед сохранением откройте изображение и преобразуйте его в вектор.")?;
+                        if format != "png" && document.source_alpha_type != 0 && self.settings.background_mode == 0 && !self.workflows.flatten { return Err("Этот формат может удалить прозрачность. Перед сохранением подтвердите сведение изображения или выберите PNG.".into()); }
                         Command::BitmapExport { path: path.clone(), format: format.clone(), scale: self.workflows.bitmap.pane_scales[mode], flatten: format != "png" && self.workflows.flatten }
                     } else { Command::Export { path: path.clone(), options: self.export_options() } };
                     self.persist(cx);
@@ -663,7 +663,7 @@ impl OpenVectorApp {
                 },
                 WorkflowAction::Confirm(command) => { self.close_dialog(window, cx); self.enqueue(command, None, cx); },
                 WorkflowAction::CreateDirectory(command) => {
-                    let path = match &command { Command::Export { path, .. } | Command::BitmapExport { path, .. } => path, _ => return Err("Choose a vector or bitmap export.".into()) };
+                    let path = match &command { Command::Export { path, .. } | Command::BitmapExport { path, .. } => path, _ => return Err("Выберите экспорт вектора или растрового изображения.".into()) };
                     std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new("."))).map_err(|error| error.to_string())?;
                     self.prepare_save(command, window, cx)?;
                 },
@@ -685,7 +685,7 @@ impl OpenVectorApp {
                     let path = path.canonicalize().map_err(|error| error.to_string())?;
                     cx.open_with_system(&path);
                     // A dispatched retry replaces the previous path error in the footer.
-                    self.status = "Ready".into();
+                    self.status = "Готово".into();
                 },
                 WorkflowAction::OpenSource(path) => { self.close_dialog(window, cx); self.open(path, cx); },
                 WorkflowAction::HandPick => { self.wizard.page = Page::ImageType; self.page_changed(cx); },
@@ -704,7 +704,7 @@ impl OpenVectorApp {
     }
     pub(super) fn save_disclosure(&self, bitmap: bool, cx: &Context<Self>) -> Div {
         let mode = usize::from(self.settings.advanced); let save = if bitmap { &self.preferences.bitmap_save } else { &self.preferences.quick_save };
-        let choice = &save.choices[mode]; let name = if bitmap { "Bitmap export" } else { "Quick Save" }; let id = if bitmap { "bitmap" } else { "quick" };
+        let choice = &save.choices[mode]; let name = if bitmap { "Экспорт растрового изображения" } else { "Быстрое сохранение" }; let id = if bitmap { "bitmap" } else { "quick" };
         div().flex().flex_col().gap_2()
             .child(self.control(format!("{id}-disclosure"), format!("{} {name}", if choice.expanded { "−" } else { "+" }), !self.busy, false, Action::Workflow(WorkflowAction::ToggleSave(bitmap)), cx))
             .when(choice.expanded, |body| body
@@ -712,7 +712,7 @@ impl OpenVectorApp {
                 .child(div().child(format!("{}.{}", choice.filename, choice.format)))
                 .child(div().flex().gap_1()
                     .child(self.control(format!("{id}-configure"), "Configure", !self.busy, false, Action::Workflow(WorkflowAction::SaveDialog(bitmap)), cx))
-                    .child(self.control(format!("{id}-save"), "Save", !self.busy, false, Action::Workflow(WorkflowAction::DirectSave(bitmap)), cx))))
+                    .child(self.control(format!("{id}-save"), "Сохранить", !self.busy, false, Action::Workflow(WorkflowAction::DirectSave(bitmap)), cx))))
     }
     pub(super) fn workflow_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let action = match &self.dialog {
@@ -771,55 +771,55 @@ impl OpenVectorApp {
                 .child(marker(hsv.h / 360.0, 0.5)))
             .child(div().flex().items_end().gap_2()
                 .child(div().size(px(32.0)).flex_none().rounded(px(6.0)).border_1().border_color(rgb(theme::BORDER)).bg(rgb(current)))
-                .child(div().flex_1().flex().flex_col().gap_1().child(div().text_color(rgb(theme::MUTED)).child("Hex")).child(self.workflows.fields[0].clone()))
-                .child(div().w(px(96.0)).flex().flex_col().gap_1().child(div().text_color(rgb(theme::MUTED)).child("Opacity %")).child(self.workflows.fields[1].clone())))
+                .child(div().flex_1().flex().flex_col().gap_1().child(div().text_color(rgb(theme::MUTED)).child("HEX-код")).child(self.workflows.fields[0].clone()))
+                .child(div().w(px(96.0)).flex().flex_col().gap_1().child(div().text_color(rgb(theme::MUTED)).child("Непрозрачность, %")).child(self.workflows.fields[1].clone())))
     }
     pub(super) fn form_modal(&self, form: &Form, cx: &Context<Self>) -> Div {
         let mut body = div().id("form-body").flex().flex_col().gap_3().max_h(px(600.0)).overflow_y_scroll();
         let title = match form {
-            Form::Numeric(key) => { body = body.child(self.workflows.fields[0].clone()).child(self.workflow_button("numeric-apply", "Apply", WorkflowAction::CommitNumeric, cx)); format!("Set {key}") },
+            Form::Numeric(key) => { body = body.child(self.workflows.fields[0].clone()).child(self.workflow_button("numeric-apply", "Применить", WorkflowAction::CommitNumeric, cx)); format!("Задать {key}") },
             Form::Rename(name) => {
-                body = body.child(self.workflows.fields[0].clone()).child(self.workflow_button("rename-apply", "Rename", WorkflowAction::RenameProfile(name.clone(), false), cx));
-                "Change Settings Label".into()
+                body = body.child(self.workflows.fields[0].clone()).child(self.workflow_button("rename-apply", "Переименовать", WorkflowAction::RenameProfile(name.clone(), false), cx));
+                "Изменить название настроек".into()
             },
             Form::Color(index) => {
                 body = body.child(self.picker(cx))
                     .child(div().flex().gap_2()
-                        .child(self.workflow_button("color-pick", "Pick from image", WorkflowAction::Eyedropper, cx))
-                        .child(self.workflow_button("color-delete", "Delete color", WorkflowAction::DeleteColor(*index), cx))
+                        .child(self.workflow_button("color-pick", "Взять цвет с изображения", WorkflowAction::Eyedropper, cx))
+                        .child(self.workflow_button("color-delete", "Удалить цвет", WorkflowAction::DeleteColor(*index), cx))
                         .child(div().flex_1())
-                        .child(self.workflow_primary("color-apply", "Apply", WorkflowAction::CommitColor, cx)));
+                        .child(self.workflow_primary("color-apply", "Применить", WorkflowAction::CommitColor, cx)));
                 format!("Palette color {}", index + 1)
             },
             Form::PaintColor => {
                 body = body.child(self.picker(cx))
-                    .child(div().flex().child(div().flex_1()).child(self.workflow_primary("paint-color-apply", "Apply", WorkflowAction::CommitPaintColor, cx)));
-                "Paint color".into()
+                    .child(div().flex().child(div().flex_1()).child(self.workflow_primary("paint-color-apply", "Применить", WorkflowAction::CommitPaintColor, cx)));
+                "Цвет заливки".into()
             },
             Form::Save(bitmap) => {
                 let mode = usize::from(self.settings.advanced); let save = if *bitmap { &self.preferences.bitmap_save } else { &self.preferences.quick_save };
                 body = body.child(div().flex().flex_wrap().gap_1().children(save.formats().iter().map(|format| self.workflow_button(format!("save-format-{format}"), format.to_uppercase(), WorkflowAction::SaveFormat((*format).into()), cx).bg(rgb(if save.choices[mode].format == *format { theme::ACCENT } else { theme::BACKGROUND })))))
-                    .child(section("Directory")).child(self.workflows.fields[0].clone()).child(self.workflow_button("save-folder", "Choose folder", WorkflowAction::SaveFolder, cx))
-                    .child(section("Filename")).child(self.workflows.fields[1].clone());
+                    .child(section("Папка")).child(self.workflows.fields[0].clone()).child(self.workflow_button("save-folder", "Выбрать папку", WorkflowAction::SaveFolder, cx))
+                    .child(section("Имя файла")).child(self.workflows.fields[1].clone());
                 if *bitmap {
                     // The text canvas has no intrinsic width; size its input/button group.
-                    for (axis, name) in ["Width", "Height", "Percent"].into_iter().enumerate() {
-                        body = body.child(row(name, div().flex().w(px(180.0)).flex_shrink_0().gap_1().child(self.workflows.fields[axis + 2].clone()).child(self.workflow_button(format!("size-{axis}"), "Apply", WorkflowAction::BitmapCommit(axis), cx))));
+                    for (axis, name) in ["Ширина", "Высота", "Проценты"].into_iter().enumerate() {
+                        body = body.child(row(name, div().flex().w(px(180.0)).flex_shrink_0().gap_1().child(self.workflows.fields[axis + 2].clone()).child(self.workflow_button(format!("size-{axis}"), "Применить", WorkflowAction::BitmapCommit(axis), cx))));
                         if axis < 2 { body = body.child(div().flex().gap_1().children([(-1, true, "−25"), (-1, false, "−5"), (1, false, "+5"), (1, true, "+25")].into_iter().map(|(direction, large, label)| self.workflow_button(format!("size-step-{axis}-{direction}-{large}"), label, WorkflowAction::BitmapStep(axis, direction, large), cx)))); }
                     }
                     body = body.child(div().flex().flex_wrap().gap_1().children([1, 2, 4, 5, 6, 8, 10, 12, 16, 20, 24].into_iter().map(|scale| self.workflow_button(format!("scale-{scale}"), format!("{scale}×"), WorkflowAction::BitmapScale(scale as f64), cx))))
-                        .child(self.workflow_button("view-scale", "Use view scale", WorkflowAction::BitmapScale(0.0), cx));
-                    if save.choices[mode].format != "png" { body = body.child(self.workflow_button("flatten", if self.workflows.flatten { "Flattening confirmed" } else { "Confirm flattening transparency" }, WorkflowAction::Flatten, cx)); }
+                        .child(self.workflow_button("view-scale", "Использовать масштаб просмотра", WorkflowAction::BitmapScale(0.0), cx));
+                    if save.choices[mode].format != "png" { body = body.child(self.workflow_button("flatten", if self.workflows.flatten { "Сведение подтверждено" } else { "Подтвердить удаление прозрачности" }, WorkflowAction::Flatten, cx)); }
                 }
-                if *bitmap { "Bitmap export".into() } else { "Quick Save".into() }
+                if *bitmap { "Экспорт растрового изображения".into() } else { "Быстрое сохранение".into() }
             },
             Form::Confirm(message, action) => {
                 let reset = matches!(action, WorkflowAction::ResetApplicationAccepted);
-                body = body.child(message.clone()).child(self.workflow_button("confirm", if reset { "Reset application" } else { "Continue" }, action.clone(), cx));
-                if reset { "Reset application?".into() } else { "Confirm action".into() }
+                body = body.child(message.clone()).child(self.workflow_button("confirm", if reset { "Сбросить настройки приложения" } else { "Продолжить" }, action.clone(), cx));
+                if reset { "Сбросить приложение?".into() } else { "Подтвердить действие".into() }
             },
             Form::Directory(path, entries) => {
-                if let Some(parent) = path.parent() { body = body.child(self.workflow_button("directory-parent", "Parent folder", WorkflowAction::BrowseDirectory(parent.into()), cx)); }
+                if let Some(parent) = path.parent() { body = body.child(self.workflow_button("directory-parent", "Родительская папка", WorkflowAction::BrowseDirectory(parent.into()), cx)); }
                 for (index, (path, directory)) in entries.iter().enumerate() {
                     body = body.child(self.workflow_button(format!("directory-file-{index}"), path.file_name().unwrap_or_default().to_string_lossy(),
                         if *directory { WorkflowAction::BrowseDirectory(path.clone()) } else { WorkflowAction::OpenSource(path.clone()) }, cx));
@@ -829,7 +829,7 @@ impl OpenVectorApp {
             Form::Preview(path) => {
                 body = body.child(path.display().to_string());
                 if let Some(preview) = self.workflows.thumbnails.get(path) { body = match preview { Ok(image) => body.child(img(image.clone()).w(px(360.0)).h(px(300.0)).object_fit(gpui::ObjectFit::Contain)), Err(error) => body.child(error.clone()) }; }
-                "Image preview".into()
+                "Предпросмотр изображения".into()
             },
         };
         div().absolute().inset_0().flex().items_center().justify_center().bg(gpui::rgba(0x00000099)).occlude().child(
@@ -838,10 +838,10 @@ impl OpenVectorApp {
                 .child(div().text_size(px(18.0)).child(title)).child(body)
                 .when(self.error, |body| body.child(div().id("workflow-error").role(Role::Alert).text_color(rgb(theme::DANGER)).child(self.status.clone())))
                 .children(match form {
-                    Form::Save(bitmap) => Some(self.workflow_button("save-now", "Save", WorkflowAction::Save(*bitmap), cx)),
+                    Form::Save(bitmap) => Some(self.workflow_button("save-now", "Сохранить", WorkflowAction::Save(*bitmap), cx)),
                     _ => None,
                 })
-                .child(self.control("dialog-close", if matches!(form, Form::Confirm(_, _)) { "Cancel" } else { "Close" }, true, false, Action::Dismiss, cx)
+                .child(self.control("dialog-close", if matches!(form, Form::Confirm(_, _)) { "Отмена" } else { "Закрыть" }, true, false, Action::Dismiss, cx)
                     .when(matches!(form, Form::Confirm(_, _)), |button| button.track_focus(&self.confirmation_cancel))))
     }
     /// Synchronizes only queue previews. Recent thumbnails belong to the
