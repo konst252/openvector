@@ -91,6 +91,11 @@ pub struct OpenVectorApp {
     busy_since: Option<(Instant, String)>,
     pub wizard: Wizard,
     pub settings: DocumentSettings,
+    stamp_mode: bool,
+    stamp_threshold: i32,
+    stamp_minimum_pixels: i32,
+    stamp_invert: bool,
+    stamp_thickness_pixels: i32,
     pub document: Option<DocumentView>,
     pub view: ViewerView,
     pub input: ViewerInput,
@@ -169,7 +174,7 @@ impl OpenVectorApp {
         let mut batch_queue = BatchQueue::new(&directory, &directory);
         batch_queue.export_directory = preferences.batch_directory.to_string_lossy().into_owned();
         let source_directory = preferences.source_directory.clone();
-        let app = Self { wizard, settings: selected.settings, document: None, view: ViewerView::default(),
+        let app = Self { wizard, settings: selected.settings, stamp_mode: false, stamp_threshold: 128, stamp_minimum_pixels: 0, stamp_invert: false, stamp_thickness_pixels: 0, document: None, view: ViewerView::default(),
             input: ViewerInput::default(), status: initial_error.clone().unwrap_or_else(|| "Готово".into()),
             error: initial_error.is_some(), busy: false, batch: None, batch_log: Vec::new(),
             preferences, workflows, worker, pending: VecDeque::new(), pending_processing: 0, in_flight: None, destination: None, busy_since: None,
@@ -443,6 +448,11 @@ impl OpenVectorApp {
         value["count"] = json!(self.color_count);
         if self.workflows.palette.customized { value["paletteEncoding"] = json!("straight"); }
         value["recommendedBackgroundMode"] = json!(self.workflows.recommended_background_mode);
+        value["stampMode"] = json!(self.stamp_mode);
+        value["stampThreshold"] = json!(self.stamp_threshold);
+        value["stampMinimumPixels"] = json!(self.stamp_minimum_pixels);
+        value["stampInvert"] = json!(self.stamp_invert);
+        value["stampThicknessPixels"] = json!(self.stamp_thickness_pixels);
         value["extension"] = json!(self.document.as_ref().and_then(|doc| doc.filename.extension()).and_then(|ext| ext.to_str()).unwrap_or(""));
         value
     }
@@ -805,7 +815,10 @@ impl OpenVectorApp {
                 self.settings.background[3] = 1.0;
             }
             Action::Number(key, delta) => {
-                if key == "colorCount" {
+                if key == "stampThreshold" { self.stamp_threshold = (self.stamp_threshold + delta).clamp(0, 255); }
+                else if key == "stampMinimumPixels" { self.stamp_minimum_pixels = (self.stamp_minimum_pixels + delta).clamp(0, 100000); }
+                else if key == "stampThicknessPixels" { self.stamp_thickness_pixels = (self.stamp_thickness_pixels + delta).clamp(-32, 32); }
+                else if key == "colorCount" {
                     self.color_count = (self.color_count + delta).clamp(2, if self.batch.is_some() && !self.settings.advanced { 12 } else { 24 });
                     if self.batch.is_none() && !self.settings.advanced && self.wizard.page == Page::Palette && self.wizard.auto_palette {
                         self.process("palette", Page::Palette, cx);
@@ -814,7 +827,9 @@ impl OpenVectorApp {
                 else { let value = Value::Object(self.settings.to_json())[key].as_i64().unwrap_or(0); self.change_setting(key, json!((value + delta as i64).clamp(if key == "minimumPixels" { 0 } else { 1 }, if key == "minimumPixels" { i32::MAX as i64 } else { 12 })), cx); }
             }
             Action::Toggle(key) => {
-                if key == "advanced" && self.batch.is_some() {
+                if key == "stampMode" { self.stamp_mode = !self.stamp_mode; }
+                else if key == "stampInvert" { self.stamp_invert = !self.stamp_invert; }
+                else if key == "advanced" && self.batch.is_some() {
                     self.retain_processing_preferences(); self.settings.advanced = !self.settings.advanced;
                     self.color_count = if self.settings.advanced { self.preferences.batch.color_count } else { self.preferences.batch.basic_color_count };
                 } else {
@@ -1057,6 +1072,14 @@ impl OpenVectorApp {
             .child(self.number("colorCount", "Количество цветов", self.color_count, cx))
             .when(!self.settings.advanced, |body| body.child(self.checkbox("batch-auto-colors", "Автоматически определять количество цветов", self.color_count == 0, Action::BatchAutoColors, cx)))
             .child(section("Прозрачность")).child(self.choice("backgroundMode", &[("Оставить прозрачным", 0), ("Белый", 1), ("Автоопределение", 3)], cx))
+            .child(section("Подготовка макета штампа"))
+            .child(self.check("stampMode", "Чёрно-белая трассировка для штампов", self.stamp_mode, cx))
+            .when(self.stamp_mode, |body| body
+                .child(self.number("stampThreshold", "Порог яркости", self.stamp_threshold, cx))
+                .child(self.number("stampMinimumPixels", "Удалять пятна меньше (пикс.)", self.stamp_minimum_pixels, cx))
+                .child(self.check("stampInvert", "Инвертировать чёрное и белое", self.stamp_invert, cx))
+                .child(self.number("stampThicknessPixels", "Толщина линий (пикс.)", self.stamp_thickness_pixels, cx))
+                .child(div().text_color(rgb(theme::MUTED)).child("Настройки применяются при следующей загрузке изображения.")))
             .when(self.settings.advanced, |d| d.child(self.processing_controls(cx)))
     }
     fn processing_controls(&self, cx: &Context<Self>) -> Div {
