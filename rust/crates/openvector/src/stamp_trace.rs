@@ -29,6 +29,30 @@ pub struct BinaryImage {
     pub bgra: Vec<u8>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StampTraceOptions {
+    pub threshold: u8,
+    pub minimum_component_pixels: usize,
+    pub invert: bool,
+    /// Positive values thicken, negative values thin, zero preserves width.
+    pub thickness_pixels: i32,
+}
+impl Default for StampTraceOptions {
+    fn default() -> Self {
+        Self { threshold: 128, minimum_component_pixels: 0, invert: false, thickness_pixels: 0 }
+    }
+}
+
+/// Complete monochrome preparation pipeline used immediately before tracing.
+pub fn prepare_stamp_bgra(width: usize, height: usize, bgra: &[u8], options: StampTraceOptions) -> Result<BinaryImage, String> {
+    let binary = threshold_bgra(width, height, bgra, ThresholdOptions {
+        threshold: options.threshold,
+        minimum_component_pixels: options.minimum_component_pixels,
+        invert: options.invert,
+    })?;
+    adjust_thickness(&binary, options.thickness_pixels)
+}
+
 /// Convert BGRA artwork into a strict black/white image.
 ///
 /// Luminance uses integer Rec. 601 weights. Transparency is composited onto
@@ -158,6 +182,19 @@ mod tests {
 
     fn pixels(values: &[u8]) -> Vec<u8> {
         values.iter().flat_map(|&v| [v, v, v, 255]).collect()
+    }
+
+    #[test]
+    fn complete_stamp_pipeline_combines_threshold_and_thickness() {
+        let source = pixels(&[
+            255,255,255,
+            255,100,255,
+            255,255,255,
+        ]);
+        let result = prepare_stamp_bgra(3, 3, &source, StampTraceOptions {
+            threshold: 120, minimum_component_pixels: 0, invert: false, thickness_pixels: 1,
+        }).unwrap();
+        assert_eq!(result.bgra, pixels(&[255,0,255, 0,0,0, 255,0,255]));
     }
 
     #[test]
