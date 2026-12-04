@@ -10,7 +10,7 @@ pub enum Page {
 impl Page {
     pub fn title(self) -> &'static str {
         match self {
-            Self::Load => "Load image", Self::Mode => "Режим мастера",
+            Self::Load => "Загрузка изображения", Self::Mode => "Режим мастера",
             Self::ImageType => "Тип изображения", Self::Transparency => "Прозрачность",
             Self::Quality => "Качество исходника", Self::Colors => "Цветовой режим",
             Self::Palette => "Выбор палитры", Self::Segmentation => "Сегментация изображения",
