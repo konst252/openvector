@@ -490,10 +490,18 @@ impl OpenVectorApp {
                 WorkflowAction::CommitNumeric => {
                     let Some(Dialog::Form(Form::Numeric(key))) = self.dialog.clone() else { return Ok(()); };
                     let text = self.field(0, cx); let value = NumericLocale::default().integer(&text).ok_or("Введите целое число.")?;
-                    let (low, high) = if key == "colorCount" { (2, if self.batch.is_some() && !self.settings.advanced { 12 } else { 24 }) } else if key == "minimumPixels" { (0, i32::MAX) } else { (1, 12) };
+                    let (low, high) = if key == "colorCount" { (2, if self.batch.is_some() && !self.settings.advanced { 12 } else { 24 }) }
+                        else if key == "minimumPixels" { (0, i32::MAX) }
+                        else if key == "stampThreshold" { (0, 255) }
+                        else if key == "stampMinimumPixels" { (0, 100000) }
+                        else if key == "stampThicknessPixels" { (-32, 32) }
+                        else { (1, 12) };
                     if !(low..=high).contains(&value) { return Err(format!("Введите число от {low} до {high}.")); }
                     self.close_dialog(window, cx);
                     if key == "colorCount" { self.palette_command(PaletteCommand::Count(value as f64), cx)?; }
+                    else if key == "stampThreshold" { self.stamp_threshold = value; }
+                    else if key == "stampMinimumPixels" { self.stamp_minimum_pixels = value; }
+                    else if key == "stampThicknessPixels" { self.stamp_thickness_pixels = value; }
                     else { self.change_setting(key, json!(value), cx); }
                 },
                 // Native SaveWidget::onSaveButtonClicked (0x41cb10): an empty name
