@@ -24,7 +24,7 @@ pub fn install_app_menu(cx: &mut App) {
 
 #[derive(Clone)]
 enum Action {
-    Open, PasteImage, ConfirmPaste(Arc<Vec<u8>>), Batch, BatchAdd, BatchRemove(usize), BatchStart, BatchFolder, BatchAutoColors,
+    Open, PasteImage, ConfirmPaste(Arc<Vec<u8>>), ApplyStampSettings, Batch, BatchAdd, BatchRemove(usize), BatchStart, BatchFolder, BatchAutoColors,
     Next, Back, Start, Automatic, Basic, Advanced,
     SourceSizing(bool),
     Set(&'static str, Value), Number(&'static str, i32), Toggle(&'static str),
@@ -712,6 +712,7 @@ impl OpenVectorApp {
             Action::Workflow(action) => self.workflow_action(action, window, cx),
             Action::Open => self.choose_files(false, cx),
             Action::PasteImage => self.paste_image(cx),
+            Action::ApplyStampSettings => self.enqueue(Command::ApplyStampSettings(self.task_input()), None, cx),
             Action::ConfirmPaste(bytes) => { self.close_dialog(window, cx); self.import_clipboard(bytes, cx); }
             Action::Recent(path) => self.open(path, cx),
             Action::Batch => {
@@ -1090,7 +1091,9 @@ impl OpenVectorApp {
                 .child(self.number("stampMinimumPixels", "Удалять пятна меньше (пикс.)", self.stamp_minimum_pixels, cx))
                 .child(self.check("stampInvert", "Инвертировать чёрное и белое", self.stamp_invert, cx))
                 .child(self.number("stampThicknessPixels", "Толщина линий (пикс.)", self.stamp_thickness_pixels, cx))
-                .child(div().text_color(rgb(theme::MUTED)).child("Настройки применяются при следующей загрузке изображения.")))
+                .child(div().text_color(rgb(theme::MUTED)).child("Изменили параметры? Нажмите «Применить настройки», чтобы пересчитать текущее изображение.")))
+            .when(self.document.is_some() && self.batch.is_none(), |body| body
+                .child(self.primary("apply-stamp-settings", "Применить настройки", !self.busy, Action::ApplyStampSettings, cx)))
             .when(self.settings.advanced, |d| d.child(self.processing_controls(cx)))
     }
     fn processing_controls(&self, cx: &Context<Self>) -> Div {
