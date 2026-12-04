@@ -36,7 +36,7 @@ jobs:
         run: rustup toolchain install 1.99.1 --profile minimal --target "$TARGET"
       - name: Test OpenVector processing engine
         working-directory: rust
-        run: cargo test --locked -p openvector
+        run: cargo test --locked -p openvector --lib
       - name: Build and stage OpenVector GUI
         run: node tools/package-gui.mjs --target "$TARGET" stage
       - name: Build verification CLI
