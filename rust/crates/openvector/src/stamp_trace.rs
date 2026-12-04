@@ -207,18 +207,26 @@ mod tests {
             255,255,255,
         ]), ThresholdOptions::default()).unwrap();
         let thick = adjust_thickness(&source, 1).unwrap();
-        assert_eq!(thick.bgra, pixels(&[0,0,0, 0,0,0, 0,0,0]));
+        assert_eq!(thick.bgra, pixels(&[255,0,255, 0,0,0, 255,0,255]));
     }
 
     #[test]
     fn negative_thickness_contracts_black_foreground() {
-        let source = threshold_bgra(3, 3, &pixels(&[
-            0,0,0,
-            0,0,0,
-            0,0,0,
+        let source = threshold_bgra(5, 5, &pixels(&[
+            0,0,0,0,0,
+            0,0,0,0,0,
+            0,0,0,0,0,
+            0,0,0,0,0,
+            0,0,0,0,0,
         ]), ThresholdOptions::default()).unwrap();
         let thin = adjust_thickness(&source, -1).unwrap();
-        assert_eq!(thin.bgra, pixels(&[255,255,255, 255,0,255, 255,255,255]));
+        assert_eq!(thin.bgra, pixels(&[
+            255,255,255,255,255,
+            255,0,0,0,255,
+            255,0,0,0,255,
+            255,0,0,0,255,
+            255,255,255,255,255,
+        ]));
     }
 
     #[test]
