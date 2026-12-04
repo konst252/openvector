@@ -72,15 +72,20 @@ impl VectorWriter for StampSvgWriter<'_> {
     fn end_shape(&mut self, _: &[u8; 4], _: bool) -> Result<(), Self::Error> { self.output.write(" Z", false) }
     fn line(&mut self, start: &FitNode, end: &FitNode, kind: u8) -> Result<(), Self::Error> {
         self.start(kind)?;
-        let point = self.point(start.x, start.y);
-        self.output.write(&format!(" {point} L"), false)?;
+        if kind != START_CONTINUE {
+            let point = self.point(start.x, start.y);
+            self.output.write(&format!(" {point}"), false)?;
+        }
         let point = self.point(end.x, end.y);
-        self.output.write(&format!(" {point}"), false)
+        self.output.write(&format!(" L {point}"), false)
     }
     fn cubic(&mut self, curve: &[f64; 8], kind: u8, _: bool) -> Result<(), Self::Error> {
         self.start(kind)?;
-        let point = self.point(curve[0], curve[1]);
-        self.output.write(&format!(" {point} C"), false)?;
+        if kind != START_CONTINUE {
+            let point = self.point(curve[0], curve[1]);
+            self.output.write(&format!(" {point}"), false)?;
+        }
+        self.output.write(" C", false)?;
         for index in [2, 4, 6] {
             let point = self.point(curve[index], curve[index + 1]);
             self.output.write(&format!(" {point}"), false)?;
