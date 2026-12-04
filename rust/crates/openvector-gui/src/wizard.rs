@@ -10,13 +10,13 @@ pub enum Page {
 impl Page {
     pub fn title(self) -> &'static str {
         match self {
-            Self::Load => "Load image", Self::Mode => "Wizard mode",
-            Self::ImageType => "Image type", Self::Transparency => "Transparency",
-            Self::Quality => "Input quality", Self::Colors => "Color mode",
-            Self::Palette => "Palette selection", Self::Segmentation => "Image segmentation",
-            Self::Editing => "Edit segmentation", Self::Smoothing => "Path smoothing",
-            Self::Background => "Remove background", Self::Review => "Review result",
-            Self::Export => "Export result",
+            Self::Load => "Load image", Self::Mode => "Режим мастера",
+            Self::ImageType => "Тип изображения", Self::Transparency => "Прозрачность",
+            Self::Quality => "Качество исходника", Self::Colors => "Цветовой режим",
+            Self::Palette => "Выбор палитры", Self::Segmentation => "Сегментация изображения",
+            Self::Editing => "Редактирование сегментации", Self::Smoothing => "Сглаживание контуров",
+            Self::Background => "Удаление фона", Self::Review => "Просмотр результата",
+            Self::Export => "Экспорт результата",
         }
     }
 
