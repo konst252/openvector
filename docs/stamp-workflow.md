@@ -23,7 +23,9 @@ Turn monochrome and near-monochrome raster artwork into a clean, black, transpar
 - Invert source.
 - Element-width correction (expand/shrink filled black regions) is implemented as circular morphological dilation/erosion in source pixels; because physical document size is intentionally not set in this app, the control is source-pixel based, not millimetres.
 - `stamp_trace::prepare_stamp_bgra` combines thresholding, speckle removal, inversion and width correction into one preprocessing call.
-- The image-admission worker invokes this pipeline when `stampMode=true`, reading `stampThreshold`, `stampMinimumPixels`, `stampInvert` and `stampThicknessPixels` from command settings. The GUI now exposes these controls, including direct numeric entry. They currently apply on the next image load and are not yet persisted as a user profile.
+- The image-admission worker invokes this pipeline when `stampMode=true`, reading `stampThreshold`, `stampMinimumPixels`, `stampInvert` and `stampThicknessPixels` from command settings. The GUI exposes these controls, including direct numeric entry.
+- The worker retains the original encoded bytes for the current single image (including clipboard imports). The **Apply settings** action reruns admission from those original bytes, so changing a threshold or disabling stamp mode does not repeatedly process an already modified raster. Reset and batch-mode entry release the retained source bytes.
+- Reprocessing refreshes the source image presented to the GUI. A separate debounced live preview is not implemented yet.
 
 ## Lettering and regions
 
