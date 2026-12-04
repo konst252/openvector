@@ -16,12 +16,13 @@ Turn monochrome and near-monochrome raster artwork into a clean, black, transpar
 
 ## Tracing controls
 
-- Brightness threshold for converting gray pixels to black/white.
+- Brightness threshold for converting gray pixels to black/white (implemented in `stamp_trace::threshold_bgra`).
 - Speckle removal, with conservative defaults so dots and small lettering details are retained.
 - Corner smoothing.
 - Curve fitting / node optimization.
 - Invert source.
-- Element-width correction (expand/shrink filled black regions); because physical document size is intentionally not set in this app, the initial control is source-pixel based, not millimetres.
+- Element-width correction (expand/shrink filled black regions) is implemented as circular morphological dilation/erosion in source pixels; because physical document size is intentionally not set in this app, the control is source-pixel based, not millimetres.
+- `stamp_trace::prepare_stamp_bgra` combines thresholding, speckle removal, inversion and width correction into one preprocessing call.
 
 ## Lettering and regions
 
@@ -56,13 +57,14 @@ Turn monochrome and near-monochrome raster artwork into a clean, black, transpar
 ## Repository findings and implementation constraints
 
 - The existing OpenVector engine is a multi-stage image classification, segmentation, contour smoothing and curve-fitting pipeline. It does not expose Inkscape's brightness threshold, speckle, smooth-corners and optimize controls as direct one-to-one settings.
-- The current SVG writer emits multiple path elements for regions; the focused export needs a dedicated compound-path writer and tests for holes/counters.
+- A dedicated `export_stamp_svg` writer now emits one black compound `<path>` with `fill-rule="evenodd"`, intended to preserve holes/counters. It has a basic serializer test; complex nested-counter fixtures and full visual validation remain outstanding.
 - The repository contains a PDF vector exporter, but the image-input decoder currently accepts PNG, BMP, JPEG, GIF and TIFF only. PDF page rasterization/import is a separate capability that must be added and tested.
 - Preserve the existing engine and unrelated code until the focused workflow is verified. Hide unused features from the main UI rather than deleting shared processing components prematurely.
 
 ## Acceptance checks
 
 - A black/white logo traces with no background and no embedded raster.
+- Threshold and width-correction unit tests cover grayscale conversion, alpha compositing, inversion, speckle removal and simple morphology.
 - Gray anti-aliased edges can be controlled by the threshold.
 - Speckle removal does not silently erase small punctuation or letter counters at conservative settings.
 - Lettering regions can use stricter fitting than the illustration.
