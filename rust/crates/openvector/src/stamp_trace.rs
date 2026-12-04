@@ -69,6 +69,49 @@ pub fn threshold_bgra(
     Ok(BinaryImage { width, height, bgra: output })
 }
 
+/// Expand or contract black foreground regions by a circular pixel radius.
+///
+/// Positive values thicken strokes; negative values thin them. Zero returns
+/// an exact copy. The operation is deliberately expressed in source pixels:
+/// physical millimetres are undefined until the user chooses an output scale.
+pub fn adjust_thickness(image: &BinaryImage, radius: i32) -> Result<BinaryImage, String> {
+    let width = image.width;
+    let height = image.height;
+    if width == 0 || height == 0 || width.checked_mul(height) != Some(image.bgra.len() / 4) || image.bgra.len() % 4 != 0 {
+        return Err("Stamp thickness correction requires a valid binary image.".into());
+    }
+    if radius == 0 { return Ok(image.clone()); }
+    if radius.unsigned_abs() > 32 {
+        return Err("Stamp thickness correction is limited to 32 source pixels.".into());
+    }
+
+    let source: Vec<bool> = image.bgra.chunks_exact(4).map(|p| p[0] < 128).collect();
+    let r = radius.unsigned_abs() as i32;
+    let mut output = Vec::with_capacity(image.bgra.len());
+    for y in 0..height as i32 {
+        for x in 0..width as i32 {
+            let mut value = radius > 0;
+            'neighbors: for dy in -r..=r {
+                for dx in -r..=r {
+                    if dx * dx + dy * dy > r * r { continue; }
+                    let nx = x + dx;
+                    let ny = y + dy;
+                    let neighbor = if nx < 0 || ny < 0 || nx >= width as i32 || ny >= height as i32 {
+                        false
+                    } else {
+                        source[ny as usize * width + nx as usize]
+                    };
+                    if radius > 0 && neighbor { value = true; break 'neighbors; }
+                    if radius < 0 && !neighbor { value = false; break 'neighbors; }
+                }
+            }
+            let byte = if value { 0 } else { 255 };
+            output.extend_from_slice(&[byte, byte, byte, 255]);
+        }
+    }
+    Ok(BinaryImage { width, height, bgra: output })
+}
+
 fn remove_small_components(mask: &mut [bool], width: usize, height: usize, minimum: usize) {
     let mut visited = vec![false; mask.len()];
     let mut queue = Vec::new();
@@ -154,6 +197,34 @@ mod tests {
             threshold: 127, minimum_component_pixels: 0, invert: true,
         }).unwrap();
         assert_eq!(image.bgra, pixels(&[255,0]));
+    }
+
+    #[test]
+    fn positive_thickness_expands_black_foreground() {
+        let source = threshold_bgra(3, 3, &pixels(&[
+            255,255,255,
+            255,0,255,
+            255,255,255,
+        ]), ThresholdOptions::default()).unwrap();
+        let thick = adjust_thickness(&source, 1).unwrap();
+        assert_eq!(thick.bgra, pixels(&[0,0,0, 0,0,0, 0,0,0]));
+    }
+
+    #[test]
+    fn negative_thickness_contracts_black_foreground() {
+        let source = threshold_bgra(3, 3, &pixels(&[
+            0,0,0,
+            0,0,0,
+            0,0,0,
+        ]), ThresholdOptions::default()).unwrap();
+        let thin = adjust_thickness(&source, -1).unwrap();
+        assert_eq!(thin.bgra, pixels(&[255,255,255, 255,0,255, 255,255,255]));
+    }
+
+    #[test]
+    fn zero_thickness_is_an_exact_noop() {
+        let source = threshold_bgra(2, 1, &pixels(&[0,255]), ThresholdOptions::default()).unwrap();
+        assert_eq!(adjust_thickness(&source, 0).unwrap(), source);
     }
 
     #[test]
