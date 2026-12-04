@@ -42,9 +42,9 @@ enum Dialog { About, PasteImage(Arc<Vec<u8>>), BatchOverwrite(Vec<String>), Form
 /// Export shape layouts: stored preference value, button label, hint for the
 /// selected choice. Values are the CLI/API names and stay unchanged.
 const SHAPE_LAYOUTS: [(&str, &str, &str); 3] = [
-    ("stacked", "Overlapping shapes", "Each color is one solid shape stacked on the ones below. Easiest to edit."),
-    ("cutouts", "Cut-out shapes", "Shapes have holes where other colors sit, so nothing overlaps. Best for cutters."),
-    ("grouped-cutouts", "Cut-out, grouped by color", "No overlaps, and each color is grouped into its own layer."),
+    ("stacked", "Перекрывающиеся фигуры", "Каждый цвет — отдельная сплошная фигура поверх предыдущих. Такой вариант проще редактировать."),
+    ("cutouts", "Фигуры с вырезами", "В фигурах сделаны отверстия под другие цвета, поэтому они не перекрываются. Подходит для резки."),
+    ("grouped-cutouts", "Фигуры с вырезами, сгруппированные по цветам", "Фигуры не перекрываются; каждый цвет сгруппирован в отдельный слой."),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -170,7 +170,7 @@ impl OpenVectorApp {
         batch_queue.export_directory = preferences.batch_directory.to_string_lossy().into_owned();
         let source_directory = preferences.source_directory.clone();
         let app = Self { wizard, settings: selected.settings, document: None, view: ViewerView::default(),
-            input: ViewerInput::default(), status: initial_error.clone().unwrap_or_else(|| "Ready".into()),
+            input: ViewerInput::default(), status: initial_error.clone().unwrap_or_else(|| "Готово".into()),
             error: initial_error.is_some(), busy: false, batch: None, batch_log: Vec::new(),
             preferences, workflows, worker, pending: VecDeque::new(), pending_processing: 0, in_flight: None, destination: None, busy_since: None,
             automatic: AutoUpdate::default(), automatic_task: None,
@@ -189,7 +189,7 @@ impl OpenVectorApp {
         let path = match std::path::absolute(path) { Ok(path) => path, Err(error) => { self.fail(format!("Cannot resolve the source path: {error}"), cx); return; } };
         if self.has_manual_edits() {
             self.dialog = Some(Dialog::Form(Form::Confirm(
-                "Opening another image will discard your palette, segmentation and background edits. Cancel to keep the current image.".into(),
+                "При открытии другого изображения будут потеряны изменения палитры, сегментации и фона. Нажмите «Отмена», чтобы сохранить текущее изображение.".into(),
                 WorkflowAction::OpenAccepted(path))));
             cx.notify();
         } else { self.open_accepted(path, cx); }
@@ -204,16 +204,16 @@ impl OpenVectorApp {
     }
     fn paste_image(&mut self, cx: &mut Context<Self>) {
         if self.busy || self.dialog.is_some() { return; }
-        if self.batch.is_some() { self.fail("Return to Single image to paste an image.", cx); return; }
+        if self.batch.is_some() { self.fail("Переключитесь в режим «Одно изображение», чтобы вставить изображение.", cx); return; }
         let image = cx.read_from_clipboard().and_then(|item| item.into_entries().find_map(|entry| match entry {
             gpui::ClipboardEntry::Image(image) => Some(image),
             _ => None,
         }));
         let Some(image) = image else {
-            self.fail("No image on the clipboard. Copy an image, then choose Paste image.", cx); return;
+            self.fail("В буфере обмена нет изображения. Скопируйте изображение и выберите «Вставить изображение».", cx); return;
         };
         if image.bytes.is_empty() {
-            self.fail("The clipboard image is empty. Copy the image again, then choose Paste image.", cx); return;
+            self.fail("Изображение в буфере обмена пустое. Скопируйте его ещё раз и выберите «Вставить изображение».", cx); return;
         }
         let bytes = Arc::new(image.bytes);
         if self.has_manual_edits() {
@@ -267,12 +267,12 @@ impl OpenVectorApp {
         let Some((command, destination)) = self.pending.pop_front() else { return; };
         let kind = WorkKind::of(&command);
         self.pending_processing -= usize::from(kind == WorkKind::Processing);
-        let Some(worker) = self.worker.as_ref() else { self.fail("The image worker is unavailable.", cx); return; };
+        let Some(worker) = self.worker.as_ref() else { self.fail("Модуль обработки изображений недоступен.", cx); return; };
         self.loading_source = matches!(&command, Command::Open { .. } | Command::PasteImage { .. });
         match worker.submit(command) {
             Ok(()) => {
                 if !self.busy { self.busy_since = Some((Instant::now(), self.status.clone())); }
-                self.in_flight = Some(kind); self.busy = true; self.error = false; self.progress = 0.0; self.status = "Processing".into(); self.destination = destination;
+                self.in_flight = Some(kind); self.busy = true; self.error = false; self.progress = 0.0; self.status = "Обработка…".into(); self.destination = destination;
                 // Repaint once the grace period ends, in case no worker event arrives first.
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(BUSY_GRACE).await;
@@ -294,7 +294,7 @@ impl OpenVectorApp {
                 Some(Ok(event)) => event,
                 Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
                     self.worker = None; self.busy = false; self.in_flight = None; self.clear_pending();
-                    self.fail("The image worker stopped unexpectedly. Restart OpenVector.", cx); break;
+                    self.fail("Модуль обработки изображений неожиданно остановился. Перезапустите OpenVector.", cx); break;
                 }
                 _ => break,
             };
@@ -412,7 +412,7 @@ impl OpenVectorApp {
                                 self.source_recommendations = Some(recommendations);
                                 self.persist(cx);
                             }
-                            if !self.error { self.status = "Ready".into(); }
+                            if !self.error { self.status = "Готово".into(); }
                             if let Some(page) = self.destination.take() { self.wizard.page = page; self.page_changed(cx); }
                             self.sync_automatic(false, cx);
                             if let Some(output) = self.smoke.clone() {
@@ -633,7 +633,7 @@ impl OpenVectorApp {
         #[cfg(target_os = "wasi")]
         let prompt = crate::browser::pick_images(batch);
         #[cfg(not(target_os = "wasi"))]
-        let prompt = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: batch, prompt: Some("Open image".into()) });
+        let prompt = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: batch, prompt: Some("Открыть изображение".into()) });
         cx.spawn(async move |this, cx| {
             let result = prompt.await;
             let _ = this.update(cx, |app, cx| match result {
@@ -718,7 +718,7 @@ impl OpenVectorApp {
                 Err(error) => self.fail(error, cx),
             },
             Action::BatchFolder => {
-                let prompt = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Export folder".into()) });
+                let prompt = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Папка экспорта".into()) });
                 cx.spawn(async move |this, cx| {
                     let result = prompt.await;
                     let _ = this.update(cx, |app, cx| {
@@ -745,7 +745,7 @@ impl OpenVectorApp {
                 self.drag_result.cancel_preparation();
                 self.automatic.cancel(); self.automatic_task = None; self.clear_pending(); self.destination = None;
                 if self.busy { self.in_flight = Some(WorkKind::Processing); }
-                if let Some(worker) = &self.worker { worker.cancel(); } self.status = "Cancelling".into();
+                if let Some(worker) = &self.worker { worker.cancel(); } self.status = "Отмена…".into();
             }
             Action::Next => self.next(cx),
             Action::Back => self.back(cx),
@@ -928,7 +928,7 @@ impl OpenVectorApp {
         if key.key == "v" && (key.modifiers.control || key.modifiers.platform) && !key.modifiers.alt {
             self.dispatch(Action::PasteImage, window, cx); cx.stop_propagation(); return;
         }
-        if key.key == "escape" && self.workflows.eyedropper.take().is_some() { self.status = "Color selection cancelled".into(); cx.notify(); return; }
+        if key.key == "escape" && self.workflows.eyedropper.take().is_some() { self.status = "Выбор цвета отменён".into(); cx.notify(); return; }
         self.viewer_key(input::qt_key_code(&key.key), key.modifiers, KeyPhase::Press, cx);
         let action = if (key.modifiers.control || key.modifiers.platform) && matches!(key.key.as_str(), "z" | "y") && matches!(self.wizard.page, Page::Editing | Page::Background) {
             Some(Action::Edit(if key.key == "y" || key.modifiers.shift { "redo" } else { "undo" }))
@@ -982,7 +982,7 @@ impl OpenVectorApp {
                         let offset = (point.y as usize * document.width + point.x as usize) * 4;
                         let color = document.source.as_bytes(0).expect("source image has one frame")[offset..offset + 4].iter().map(|byte| *byte as f64 / 255.0).collect();
                         match self.palette_command(openvector::profile_palette::PaletteCommand::Color { index: index as f64, color }, cx) {
-                            Ok(()) => { self.workflows.eyedropper = None; self.status = "Palette color selected".into(); },
+                            Ok(()) => { self.workflows.eyedropper = None; self.status = "Цвет палитры выбран".into(); },
                             Err(error) => self.fail(error, cx),
                         }
                     }
@@ -1051,26 +1051,26 @@ impl OpenVectorApp {
     }
     fn settings_panel(&self, cx: &Context<Self>) -> Div {
         div().flex().flex_col().gap_1()
-            .child(section("Image type")).child(self.choice("category", &[("Photograph", 0), ("Artwork · blended edges", 1), ("Artwork · unblended edges", 2), ("Auto-detect", 3)], cx))
-            .child(section("Input quality")).child(self.choice("quality", &[("High", 0), ("Medium", 1), ("Low", 2), ("Auto-detect", 3)], cx))
-            .child(section("Color mode")).child(self.choice("paletteMode", &[("Two colors", 0), ("Fixed palette", 1), ("Flexible palette", 2), ("Auto-detect", 3)], cx))
-            .child(self.number("colorCount", "Number of colors", self.color_count, cx))
-            .when(!self.settings.advanced, |body| body.child(self.checkbox("batch-auto-colors", "Auto-detect number of colors", self.color_count == 0, Action::BatchAutoColors, cx)))
-            .child(section("Transparency")).child(self.choice("backgroundMode", &[("Leave transparent", 0), ("White", 1), ("Auto-detect", 3)], cx))
+            .child(section("Тип изображения")).child(self.choice("category", &[("Фотография", 0), ("Графика · сглаженные края", 1), ("Графика · без сглаживания краёв", 2), ("Автоопределение", 3)], cx))
+            .child(section("Качество исходника")).child(self.choice("quality", &[("Высокое", 0), ("Среднее", 1), ("Низкое", 2), ("Автоопределение", 3)], cx))
+            .child(section("Цветовой режим")).child(self.choice("paletteMode", &[("Два цвета", 0), ("Фиксированная палитра", 1), ("Гибкая палитра", 2), ("Автоопределение", 3)], cx))
+            .child(self.number("colorCount", "Количество цветов", self.color_count, cx))
+            .when(!self.settings.advanced, |body| body.child(self.checkbox("batch-auto-colors", "Автоматически определять количество цветов", self.color_count == 0, Action::BatchAutoColors, cx)))
+            .child(section("Прозрачность")).child(self.choice("backgroundMode", &[("Оставить прозрачным", 0), ("Белый", 1), ("Автоопределение", 3)], cx))
             .when(self.settings.advanced, |d| d.child(self.processing_controls(cx)))
     }
     fn processing_controls(&self, cx: &Context<Self>) -> Div {
         div().flex().flex_col().gap_1()
-            .child(section("Color sensitivity")).child(self.choice("sensitivity", &[("High", 0), ("Medium", 1), ("Low", 2)], cx))
-            .child(self.check("antiAlias", "Blended edges", self.settings.anti_alias, cx))
-            .child(self.number("complexity", "Complexity", self.settings.complexity, cx))
-            .child(self.number("minimumPixels", "Minimum pixels", self.settings.minimum_pixels, cx))
-            .child(section("Artifact rejection")).child(self.choice("artifactRejection", &[("None", 0), ("Moderate", 1), ("Aggressive", 2)], cx))
-            .child(self.check("clusterColors", "Cluster colors", self.settings.cluster_colors, cx))
-            .child(self.number("smoothness", "Smoothness", self.settings.smoothness, cx))
-            .child(self.number("curveComplexity", "Curve complexity", self.settings.curve_complexity, cx))
-            .child(self.check("detectCorners", "Detect sharp corners", self.settings.detect_corners, cx))
-            .child(self.check("smoothingAntiAlias", "Anti-alias contours", self.settings.smoothing_anti_alias, cx))
+            .child(section("Чувствительность цвета")).child(self.choice("sensitivity", &[("Высокое", 0), ("Среднее", 1), ("Низкое", 2)], cx))
+            .child(self.check("antiAlias", "Сглаженные края", self.settings.anti_alias, cx))
+            .child(self.number("complexity", "Сложность", self.settings.complexity, cx))
+            .child(self.number("minimumPixels", "Минимальный размер области (пикс.)", self.settings.minimum_pixels, cx))
+            .child(section("Удаление артефактов")).child(self.choice("artifactRejection", &[("Нет", 0), ("Умеренно", 1), ("Агрессивно", 2)], cx))
+            .child(self.check("clusterColors", "Объединять похожие цвета", self.settings.cluster_colors, cx))
+            .child(self.number("smoothness", "Сглаживание", self.settings.smoothness, cx))
+            .child(self.number("curveComplexity", "Сложность кривых", self.settings.curve_complexity, cx))
+            .child(self.check("detectCorners", "Определять острые углы", self.settings.detect_corners, cx))
+            .child(self.check("smoothingAntiAlias", "Сглаживать контуры", self.settings.smoothing_anti_alias, cx))
     }
     fn background_color(&self, cx: &Context<Self>) -> Div {
         div().flex().flex_col().gap_1().children([(2, "Red"), (1, "Green"), (0, "Blue")].into_iter().map(|(channel, label)| {
@@ -1085,27 +1085,27 @@ impl OpenVectorApp {
         let format = |format: &'static str| self.control(format, format.to_uppercase(), !self.busy, self.preferences.format == format, Action::Format(format), cx);
         div().flex().flex_col()
             // Three per row keeps the formats in an even grid.
-            .child(group("Format", div().flex().flex_col().gap_1().children(formats.chunks(3).map(|row| segmented(row.iter().map(|name| format(name)))))))
+            .child(group("Формат", div().flex().flex_col().gap_1().children(formats.chunks(3).map(|row| segmented(row.iter().map(|name| format(name)))))))
             // Plain-language names for stacked / cutouts / grouped-cutouts; one hint
             // line explains the selected choice.
-            .child(group("Shape layout", div().flex().flex_col().gap_1()
+            .child(group("Расположение фигур", div().flex().flex_col().gap_1()
                 .children(SHAPE_LAYOUTS.iter().map(|(value, label, _)| self.control(*value, *label, !self.busy, self.preferences.layout == *value, Action::Layout(*value), cx)))
                 .children(SHAPE_LAYOUTS.iter().find(|(value, _, _)| self.preferences.layout == *value)
                     .map(|(_, _, hint)| div().text_color(rgb(theme::MUTED)).child(*hint)))))
-            .when(self.preferences.format == "dxf", |body| body.child(group("DXF curves", segmented(
+            .when(self.preferences.format == "dxf", |body| body.child(group("Кривые DXF", segmented(
                 [("splines", "Splines"), ("sparse-lines", "Sparse lines"), ("dense-lines", "Dense lines")].into_iter().map(|(mode, label)| self.control(mode, label, !self.busy, self.preferences.curve_mode == mode, Action::CurveMode(mode), cx))))))
-            .child(group("Options", div().flex().flex_col().gap_1()
-                .child(self.checkbox("thin-stroke", "Thin outline", self.preferences.thin_stroke, Action::ThinStroke, cx))
-                .when(self.preferences.format == "eps", |d| d.child(self.checkbox("compact-eps", "Compact EPS", self.preferences.compact_eps, Action::CompactEps, cx)))))
+            .child(group("Параметры", div().flex().flex_col().gap_1()
+                .child(self.checkbox("thin-stroke", "Тонкий контур", self.preferences.thin_stroke, Action::ThinStroke, cx))
+                .when(self.preferences.format == "eps", |d| d.child(self.checkbox("compact-eps", "Компактный EPS", self.preferences.compact_eps, Action::CompactEps, cx)))))
     }
     fn source_sizing_panel(&self, cx: &Context<Self>) -> Div {
         let mut panel = div().flex().flex_col().gap_1();
         if let (Some(shrink), Some(document)) = (self.source_sizing, &self.document) {
             let [width, height] = openvector::image_resize::source_shrink_dimensions(document.width, document.height);
-            panel = panel.child(section("Source size"))
+            panel = panel.child(section("Размер исходника"))
                 .child(format!("Your image is {} × {} pixels.", document.width, document.height))
                 .child(self.control("source-recommended", format!("{width} × {height} (Recommended)"), !self.busy, shrink, Action::SourceSizing(true), cx))
-                .child(self.control("source-unchanged", "Leave unchanged", !self.busy, !shrink, Action::SourceSizing(false), cx));
+                .child(self.control("source-unchanged", "Оставить без изменений", !self.busy, !shrink, Action::SourceSizing(false), cx));
         }
         panel
     }
@@ -1113,28 +1113,28 @@ impl OpenVectorApp {
         let mut body = div().flex().flex_col().gap_2();
         use Page::*;
         body = match self.wizard.page {
-            Load => body.child(self.primary("browse", "Open image", !self.busy, Action::Open, cx).w_full())
-                .child(div().text_color(rgb(theme::MUTED)).child("PNG, JPEG, BMP, GIF or TIFF"))
+            Load => body.child(self.primary("browse", "Открыть изображение", !self.busy, Action::Open, cx).w_full())
+                .child(div().text_color(rgb(theme::MUTED)).child("PNG, JPEG, BMP, GIF или TIFF"))
                 .child(div().mt_2().child(self.recent_panel(cx))),
             Mode => body
-                .child(hint(self.control("automatic", "Fully automatic", !self.busy, false, Action::Automatic, cx), "Convert with recommended settings."))
-                .child(hint(self.control("basic", "Basic", !self.busy, false, Action::Basic, cx), "Answer a few questions about the image."))
-                .child(hint(self.control("advanced", "Advanced", !self.busy, false, Action::Advanced, cx), "Tune palette, regions and curves."))
+                .child(hint(self.control("automatic", "Полностью автоматически", !self.busy, false, Action::Automatic, cx), "Преобразовать с рекомендуемыми настройками."))
+                .child(hint(self.control("basic", "Базовый", !self.busy, false, Action::Basic, cx), "Ответить на несколько вопросов об изображении."))
+                .child(hint(self.control("advanced", "Расширенный", !self.busy, false, Action::Advanced, cx), "Настроить палитру, области и кривые."))
                 .child(self.source_sizing_panel(cx)),
-            ImageType => body.child(self.choice("category", &[("Photograph", 0), ("Artwork with blended edges", 1), ("Artwork without blending", 2)], cx)),
-            Transparency => body.child(self.choice("backgroundMode", &[("Leave transparent", 0), ("White", 1), ("Custom color", 2)], cx))
+            ImageType => body.child(self.choice("category", &[("Фотография", 0), ("Графика со сглаженными краями", 1), ("Графика без сглаживания", 2)], cx)),
+            Transparency => body.child(self.choice("backgroundMode", &[("Оставить прозрачным", 0), ("Белый", 1), ("Свой цвет", 2)], cx))
                 .when(self.settings.background_mode == 2, |body| body.child(self.background_color(cx))),
-            Quality => body.child(self.choice_row("quality", &[("High", 0), ("Medium", 1), ("Low", 2)], cx)),
-            Colors => body.child(self.choice("paletteMode", &[("Two colors", 0), ("Fixed palette", 1), ("Flexible palette", 2)], cx)),
+            Quality => body.child(self.choice_row("quality", &[("Высокое", 0), ("Среднее", 1), ("Низкое", 2)], cx)),
+            Colors => body.child(self.choice("paletteMode", &[("Два цвета", 0), ("Фиксированная палитра", 1), ("Гибкая палитра", 2)], cx)),
             Palette => body
-                .child(group("Number of colors", div().flex().flex_col().gap_2()
-                    .when(self.settings.advanced, |body| body.child(self.number("colorCount", "Count", self.color_count, cx)))
+                .child(group("Количество цветов", div().flex().flex_col().gap_2()
+                    .when(self.settings.advanced, |body| body.child(self.number("colorCount", "Количество", self.color_count, cx)))
                     .child(self.palette_candidates(cx))))
                 .when(self.settings.advanced, |body| body
-                    .child(group("Color mode", self.choice("paletteMode", &[("Two colors", 0), ("Fixed palette", 1), ("Flexible palette", 2)], cx)))
-                    .child(group("Color sensitivity", div().flex().flex_col().gap_1()
-                        .child(self.choice_row("sensitivity", &[("High", 0), ("Medium", 1), ("Low", 2)], cx))
-                        .child(self.check("antiAlias", "Blended edges", self.settings.anti_alias, cx)))))
+                    .child(group("Цветовой режим", self.choice("paletteMode", &[("Два цвета", 0), ("Фиксированная палитра", 1), ("Гибкая палитра", 2)], cx)))
+                    .child(group("Чувствительность цвета", div().flex().flex_col().gap_1()
+                        .child(self.choice_row("sensitivity", &[("Высокое", 0), ("Среднее", 1), ("Низкое", 2)], cx))
+                        .child(self.check("antiAlias", "Сглаженные края", self.settings.anti_alias, cx)))))
                 .child(group("Palette", div().flex().flex_col().gap_2()
                     .child(div().flex().flex_wrap().gap_1().children(self.settings.palette.chunks_exact(4).enumerate().map(|(index, color)| {
                         let rgba = ((color[2] * 255.0).round() as u32) << 24 | ((color[1] * 255.0).round() as u32) << 16 | ((color[0] * 255.0).round() as u32) << 8 | 255;
@@ -1157,22 +1157,22 @@ impl OpenVectorApp {
                         self.control("palette-source", "From image", !self.busy, false, Action::Workflow(WorkflowAction::Palette(openvector::profile_palette::PaletteCommand::Source)), cx),
                         self.control("palette-revert", "Revert", !self.busy, false, Action::Workflow(WorkflowAction::Palette(openvector::profile_palette::PaletteCommand::Revert)), cx),
                     ]))
-                    .child(self.control("analyze", "Analyze colors", !self.busy, false, Action::Process("palette"), cx)))),
+                    .child(self.control("analyze", "Анализировать цвета", !self.busy, false, Action::Process("palette"), cx)))),
             Segmentation => body
-                .child(group("Regions", div().flex().flex_col()
-                    .child(self.number("complexity", "Complexity", self.settings.complexity, cx))
-                    .child(self.number("minimumPixels", "Minimum pixels per region", self.settings.minimum_pixels, cx))))
-                .child(group("Artifact rejection", self.choice_row("artifactRejection", &[("None", 0), ("Moderate", 1), ("Aggressive", 2)], cx)))
-                .child(group("Options", self.check("clusterColors", "Cluster colors", self.settings.cluster_colors, cx)))
-                .child(self.control("segment-update", "Update segmentation", !self.busy, false, Action::Process("segmentation"), cx)),
+                .child(group("Области", div().flex().flex_col()
+                    .child(self.number("complexity", "Сложность", self.settings.complexity, cx))
+                    .child(self.number("minimumPixels", "Минимальный размер области (пикс.)", self.settings.minimum_pixels, cx))))
+                .child(group("Удаление артефактов", self.choice_row("artifactRejection", &[("Нет", 0), ("Умеренно", 1), ("Агрессивно", 2)], cx)))
+                .child(group("Параметры", self.check("clusterColors", "Объединять похожие цвета", self.settings.cluster_colors, cx)))
+                .child(self.control("segment-update", "Обновить сегментацию", !self.busy, false, Action::Process("segmentation"), cx)),
             Smoothing => body
-                .child(group("Curves", div().flex().flex_col()
-                    .child(self.number("smoothness", "Smoothness", self.settings.smoothness, cx))
-                    .child(self.number("curveComplexity", "Curve complexity", self.settings.curve_complexity, cx))))
-                .child(group("Options", div().flex().flex_col().gap_1()
-                    .child(self.check("detectCorners", "Detect sharp corners", self.settings.detect_corners, cx))
-                    .child(self.check("smoothingAntiAlias", "Anti-alias contours", self.settings.smoothing_anti_alias, cx))))
-                .child(self.control("fitting-update", "Update vectorization", !self.busy, false, Action::Process("fitting"), cx)),
+                .child(group("Кривые", div().flex().flex_col()
+                    .child(self.number("smoothness", "Сглаживание", self.settings.smoothness, cx))
+                    .child(self.number("curveComplexity", "Сложность кривых", self.settings.curve_complexity, cx))))
+                .child(group("Параметры", div().flex().flex_col().gap_1()
+                    .child(self.check("detectCorners", "Определять острые углы", self.settings.detect_corners, cx))
+                    .child(self.check("smoothingAntiAlias", "Сглаживать контуры", self.settings.smoothing_anti_alias, cx))))
+                .child(self.control("fitting-update", "Обновить векторизацию", !self.busy, false, Action::Process("fitting"), cx)),
             Editing | Background => {
                 let tools: &[(i32, &str)] = if self.wizard.page == Editing { &[(tool::PAN, "Pan"), (tool::PENCIL, "Pencil"), (tool::FILL, "Fill"), (tool::ZAP, "Zap"), (tool::PICKER, "Pick")] } else { &[(tool::PAN, "Pan"), (tool::BACKGROUND, "Erase")] };
                 let active = self.input.snapshot().tool;
@@ -1185,7 +1185,7 @@ impl OpenVectorApp {
                     // Pan keeps the image movable while editing; it paints nothing.
                     _ => "Drag to move the image without changing it.",
                 };
-                body.child(group("Tool", div().flex().flex_col().gap_2()
+                body.child(group("Инструмент", div().flex().flex_col().gap_2()
                     .child(segmented(tools.iter().map(|(selected_tool, label)|
                         hint(self.control(format!("tool-{selected_tool}"), label.to_string(), !self.busy, active == *selected_tool, Action::Tool(*selected_tool), cx), help(*selected_tool)))))
                     // The active tool's explanation stays visible, not only on hover.
@@ -1194,12 +1194,12 @@ impl OpenVectorApp {
                         let color = self.document.as_ref().map_or([0.0, 0.0, 0.0, 1.0], |document| document.edit_color);
                         let rgba = ((color[2] * 255.0).round() as u32) << 24 | ((color[1] * 255.0).round() as u32) << 16 | ((color[0] * 255.0).round() as u32) << 8 | 255;
                         let hex = format!("#{:02X}{:02X}{:02X}", (color[2] * 255.0).round() as u8, (color[1] * 255.0).round() as u8, (color[0] * 255.0).round() as u8);
-                        body.child(group("Paint color", div().flex().gap_1()
+                        body.child(group("Цвет заливки", div().flex().gap_1()
                             .child(self.control("edit-color", hex, !self.busy, false, Action::Workflow(WorkflowAction::PaintColor), cx).flex_1().justify_start()
                                 .child(div().ml_auto().size(px(16.0)).rounded(px(3.0)).border_1().border_color(rgb(theme::BORDER)).bg(gpui::rgba(rgba))))
-                            .child(self.control("edit-opacity", format!("{:.0}%", color[3] * 100.0), !self.busy, false, Action::Workflow(WorkflowAction::PaintColor), cx).w(px(64.0)).aria_label("Opacity"))))
+                            .child(self.control("edit-opacity", format!("{:.0}%", color[3] * 100.0), !self.busy, false, Action::Workflow(WorkflowAction::PaintColor), cx).w(px(64.0)).aria_label("Непрозрачность"))))
                     })
-                    .child(group("History", segmented([
+                    .child(group("История", segmented([
                         self.control("undo", "Undo", !self.busy && self.document.as_ref().is_some_and(|doc| doc.undo), false, Action::Edit("undo"), cx),
                         self.control("redo", "Redo", !self.busy && self.document.as_ref().is_some_and(|doc| doc.redo), false, Action::Edit("redo"), cx),
                         self.control("revert", "Undo all", !self.busy, false, Action::Edit("revert"), cx),
@@ -1207,8 +1207,8 @@ impl OpenVectorApp {
             }
             // Done reviewing lives in the footer as the primary action.
             Review => body
-                .child(group("Input quality", self.choice_row("quality", &[("High", 0), ("Medium", 1), ("Low", 2)], cx)))
-                .child(group("Colors", div().flex().flex_col().gap_2()
+                .child(group("Качество исходника", self.choice_row("quality", &[("Высокое", 0), ("Среднее", 1), ("Низкое", 2)], cx)))
+                .child(group("Цвета", div().flex().flex_col().gap_2()
                     .child(segmented([
                         self.control("review-unlimited", "Unlimited", !self.busy, self.settings.palette_mode == 2, Action::Set("paletteMode", json!(2)), cx),
                         self.control("review-custom", "Custom", !self.busy, matches!(self.settings.palette_mode, 0 | 1), Action::Set("paletteMode", json!(1)), cx),
@@ -1218,30 +1218,30 @@ impl OpenVectorApp {
                             let rgba = ((color[2] * 255.0).round() as u32) << 24 | ((color[1] * 255.0).round() as u32) << 16 | ((color[0] * 255.0).round() as u32) << 8 | (color[3] * 255.0).round() as u32;
                             div().size(px(18.0)).rounded(px(3.0)).border_1().border_color(rgb(theme::BORDER)).bg(gpui::rgba(rgba))
                         }))))))
-                .child(group("Refine", div().flex().flex_col().gap_1()
-                    .child(hint(self.control("remove-background", "Remove background", !self.busy, false, Action::Background, cx), "Hide the regions you click."))
-                    .child(hint(self.control("edit-result", "Edit result", !self.busy, false, Action::EditResult, cx), "Paint, fill or merge regions by hand."))
-                    .child(hint(self.control("hand-pick", "Hand-pick settings", !self.busy, false, Action::Workflow(WorkflowAction::HandPick), cx), "Go back and answer the Basic questions."))))
-                .child(self.checkbox("skip-review", "Skip this page next time", self.wizard.skip_review, Action::SkipReview, cx)),
-            Export => body.child(self.export_panel(cx)).child(self.primary("save-export", "Save vector", !self.busy, Action::Export, cx))
+                .child(group("Доработка", div().flex().flex_col().gap_1()
+                    .child(hint(self.control("remove-background", "Удаление фона", !self.busy, false, Action::Background, cx), "Скрывать области, по которым вы щёлкаете."))
+                    .child(hint(self.control("edit-result", "Редактировать результат", !self.busy, false, Action::EditResult, cx), "Вручную рисовать, заливать или объединять области."))
+                    .child(hint(self.control("hand-pick", "Выбрать настройки вручную", !self.busy, false, Action::Workflow(WorkflowAction::HandPick), cx), "Вернуться и ответить на вопросы базового режима."))))
+                .child(self.checkbox("skip-review", "Пропускать эту страницу в следующий раз", self.wizard.skip_review, Action::SkipReview, cx)),
+            Export => body.child(self.export_panel(cx)).child(self.primary("save-export", "Сохранить вектор", !self.busy, Action::Export, cx))
                 .child(self.save_disclosure(false, cx)).child(self.save_disclosure(true, cx)).child(self.drag_panel(cx))
                 .when(self.settings.advanced, |body| body.child(self.save_settings_panel(cx)))
-                .when(!self.settings.advanced, |body| body.child(self.control("improve-result", "Improve result", !self.busy, false, Action::ImproveResult, cx))),
+                .when(!self.settings.advanced, |body| body.child(self.control("improve-result", "Улучшить результат", !self.busy, false, Action::ImproveResult, cx))),
         };
         let auto = match self.wizard.page { Palette => Some(("palette", self.wizard.auto_palette)), Segmentation => Some(("segmentation", self.wizard.auto_segmentation)), Smoothing => Some(("fitting", self.wizard.auto_vectorization)), _ => None };
         let dirty = self.dirty_page();
         div().w(px(theme::WIZARD_WIDTH)).flex_none().h_full().flex().flex_col().border_l_1().border_color(rgb(theme::BORDER)).bg(rgb(theme::SURFACE))
-            .child(div().p_4().border_b_1().border_color(rgb(theme::BORDER)).child(div().text_color(rgb(theme::MUTED)).child(if self.settings.advanced { "Advanced wizard" } else { "Basic wizard" }))
+            .child(div().p_4().border_b_1().border_color(rgb(theme::BORDER)).child(div().text_color(rgb(theme::MUTED)).child(if self.settings.advanced { "Расширенный мастер" } else { "Базовый мастер" }))
                 .child(div().mt_1().text_size(px(18.0)).child(self.wizard.page.title())))
             .child(div().id("wizard-body").flex_1().min_h_0().overflow_y_scroll().p_4().child(body))
             // Saved-settings shortcuts sit at the bottom of Mode, apart from the three
             // conversion modes. Their own scroll keeps expanded lists from crowding them.
             .when(self.wizard.page == Mode, |d| d.child(div().id("mode-saved-settings").flex_none().max_h(px(240.0)).overflow_y_scroll()
                 .px_4().py_3().border_t_1().border_color(rgb(theme::BORDER)).child(self.mode_settings_panel(cx))))
-            .when(self.settings.advanced && auto.is_some(), |d| { let (stage, checked) = auto.expect("auto control"); d.child(div().px_4().pb_2().child(self.checkbox("auto-update", "Auto-update preview", checked, Action::Auto(stage), cx))) })
+            .when(self.settings.advanced && auto.is_some(), |d| { let (stage, checked) = auto.expect("auto control"); d.child(div().px_4().pb_2().child(self.checkbox("auto-update", "Автообновление предпросмотра", checked, Action::Auto(stage), cx))) })
             .child(div().p_3().flex().gap_2().border_t_1().border_color(rgb(theme::BORDER))
-                .child(self.control("start", "Start over", !self.busy && self.document.is_some(), false, Action::Start, cx))
-                .child(self.control("back", if self.can_revert() { "Discard changes" } else { "Back" }, !self.busy && self.wizard.page != Load, false, Action::Back, cx))
+                .child(self.control("start", "Начать заново", !self.busy && self.document.is_some(), false, Action::Start, cx))
+                .child(self.control("back", if self.can_revert() { "Отменить изменения" } else { "Назад" }, !self.busy && self.wizard.page != Load, false, Action::Back, cx))
                 .child(div().flex_1())
                 // Mode picks a route and Export saves, so neither has a Next step.
                 .when(!matches!(self.wizard.page, Mode | Export), |footer| footer
@@ -1254,39 +1254,39 @@ impl OpenVectorApp {
         let editable = !self.busy && snapshot.accepting_edits;
         div().flex().size_full().min_h_0()
             .child(div().flex_1().flex().flex_col().min_w_0().p_4().gap_3()
-                .child(div().flex().flex_wrap().items_center().gap_2().child("Batch files")
-                    .child(self.control("batch-add", "Add images", editable, false, Action::BatchAdd, cx))
-                    .child(self.control("batch-remove-selected", "Remove selected", editable && snapshot.queue.iter().any(|record| record.selected), false, Action::Workflow(WorkflowAction::BatchRemoveSelected), cx))
-                    .child(self.control("batch-clear", "Clear all", editable && !snapshot.queue.is_empty(), false, Action::Workflow(WorkflowAction::BatchClear), cx)))
+                .child(div().flex().flex_wrap().items_center().gap_2().child("Пакетная обработка")
+                    .child(self.control("batch-add", "Добавить изображения", editable, false, Action::BatchAdd, cx))
+                    .child(self.control("batch-remove-selected", "Удалить выбранные", editable && snapshot.queue.iter().any(|record| record.selected), false, Action::Workflow(WorkflowAction::BatchRemoveSelected), cx))
+                    .child(self.control("batch-clear", "Очистить всё", editable && !snapshot.queue.is_empty(), false, Action::Workflow(WorkflowAction::BatchClear), cx)))
                 .child(div().id("batch-files").flex_1().min_h_0().overflow_y_scroll().children(snapshot.queue.iter().enumerate().map(|(index, record)| {
                     let outcome = self.workflows.batch_result.as_ref().and_then(|result| result.files.iter().find(|file| file.filename == record.filename));
                     let preview = self.workflows.thumbnails.get(&PathBuf::from(&record.filename));
                     let error = outcome.and_then(|file| file.error.as_ref())
                         .or_else(|| preview.and_then(|image| image.as_ref().err()));
                     div().flex().items_center().gap_2().min_h(px(36.0)).border_b_1().border_color(rgb(theme::BORDER))
-                        .child(self.control(format!("select-{index}"), if record.selected { "Selected" } else { "Select" }, editable, record.selected, Action::Workflow(WorkflowAction::BatchSelect(index, !record.selected)), cx).aria_label(format!("Select {}", record.filename)))
+                        .child(self.control(format!("select-{index}"), if record.selected { "Выбрано" } else { "Выбрать" }, editable, record.selected, Action::Workflow(WorkflowAction::BatchSelect(index, !record.selected)), cx).aria_label(format!("Select {}", record.filename)))
                         .when_some(preview.and_then(|image| image.as_ref().ok()), |row, image|
                             row.child(img(image.clone()).w(px(48.0)).h(px(48.0)).object_fit(gpui::ObjectFit::Contain)))
                         .child(div().flex_1().min_w_0().flex().flex_col().child(record.filename.clone())
                             .when_some(outcome, |row, file| row.child(div().text_color(rgb(if file.error.is_some() { theme::DANGER } else { theme::MUTED }))
                                 .child(format!("{} · {}", file.status, file.output_filename))))
                             .when_some(error, |row, error| row.child(div().text_color(rgb(theme::DANGER)).child(error.clone()))))
-                        .child(self.control(format!("preview-{index}"), "Preview", !self.busy && preview.is_some(), false, Action::Workflow(WorkflowAction::Preview(record.filename.clone().into())), cx))
-                        .child(self.control(format!("remove-{index}"), "Remove", editable, false, Action::BatchRemove(index), cx))
+                        .child(self.control(format!("preview-{index}"), "Предпросмотр", !self.busy && preview.is_some(), false, Action::Workflow(WorkflowAction::Preview(record.filename.clone().into())), cx))
+                        .child(self.control(format!("remove-{index}"), "Удалить", editable, false, Action::BatchRemove(index), cx))
                 })))
                 .when_some(self.workflows.batch_result.as_ref(), |body, result| body
                     .child(div().child(format!("{} converted · {} failed · {} skipped", result.converted, result.failed, result.skipped)))
-                    .child(self.control("batch-show-folder", "Show Export Folder", !self.busy, false,
+                    .child(self.control("batch-show-folder", "Показать папку экспорта", !self.busy, false,
                         Action::Workflow(WorkflowAction::OpenDirectory(result.queue.export_directory.clone().into())), cx)))
                 .child(div().id("batch-log").max_h(px(180.0)).overflow_y_scroll().children(self.batch_log.iter().map(|line| div().child(line.clone())))))
             .child(div().w(px(theme::WIZARD_WIDTH)).h_full().flex().flex_col().border_l_1().border_color(rgb(theme::BORDER))
                 .child(div().id("batch-settings").flex_1().min_h_0().overflow_y_scroll().p_4()
-                    .child(self.check("advanced", "Advanced controls", self.settings.advanced, cx)).child(self.settings_panel(cx))
+                    .child(self.check("advanced", "Расширенные настройки", self.settings.advanced, cx)).child(self.settings_panel(cx))
                     .child(self.batch_profiles_panel(cx))
-                    .child(section("Export folder")).child(div().child(snapshot.export_directory.clone()))
-                    .child(self.control("batch-folder", "Choose folder", !self.busy, false, Action::BatchFolder, cx))
+                    .child(section("Папка экспорта")).child(div().child(snapshot.export_directory.clone()))
+                    .child(self.control("batch-folder", "Выбрать папку", !self.busy, false, Action::BatchFolder, cx))
                     .child(self.export_panel(cx)))
-                .child(div().p_3().child(self.control("batch-start", "Start batch", !self.busy && !snapshot.queue.is_empty(), false, Action::BatchStart, cx))))
+                .child(div().p_3().child(self.control("batch-start", "Начать пакетную обработку", !self.busy && !snapshot.queue.is_empty(), false, Action::BatchStart, cx))))
     }
     fn zoom_control(&self, cx: &Context<Self>) -> Stateful<Div> {
         let entity = cx.entity().downgrade();
@@ -1494,26 +1494,26 @@ impl OpenVectorApp {
         };
         let cell = || div().w(px(20.0)).h(px(20.0));
         let navigator = div().w_full().flex().flex_col().items_center().gap(px(2.0))
-            .child(div().flex().gap(px(2.0)).child(cell()).child(pad("pan-up", "arrow-up", "Pan up", Action::Step(Axis::Vertical, -1.0))).child(cell()))
+            .child(div().flex().gap(px(2.0)).child(cell()).child(pad("pan-up", "arrow-up", "Переместить вверх", Action::Step(Axis::Vertical, -1.0))).child(cell()))
             .child(div().flex().gap(px(2.0))
-                .child(pad("pan-left", "arrow-left", "Pan left", Action::Step(Axis::Horizontal, -1.0)))
+                .child(pad("pan-left", "arrow-left", "Переместить влево", Action::Step(Axis::Horizontal, -1.0)))
                 .child(cell().flex().items_center().justify_center().child(div().size(px(4.0)).rounded_full().bg(rgb(theme::BORDER))))
-                .child(pad("pan-right", "arrow-right", "Pan right", Action::Step(Axis::Horizontal, 1.0))))
-            .child(div().flex().gap(px(2.0)).child(cell()).child(pad("pan-down", "arrow-down", "Pan down", Action::Step(Axis::Vertical, 1.0))).child(cell()))
+                .child(pad("pan-right", "arrow-right", "Переместить вправо", Action::Step(Axis::Horizontal, 1.0))))
+            .child(div().flex().gap(px(2.0)).child(cell()).child(pad("pan-down", "arrow-down", "Переместить вниз", Action::Step(Axis::Vertical, 1.0))).child(cell()))
             .child(div().mt_2().w_full().flex().gap(px(2.0))
-                .child(wide("zoom-out", "−", "Zoom out", Action::Zoom(-10))).child(wide("zoom-in", "+", "Zoom in", Action::Zoom(10))))
+                .child(wide("zoom-out", "−", "Уменьшить", Action::Zoom(-10))).child(wide("zoom-in", "+", "Увеличить", Action::Zoom(10))))
             .child(div().w_full().flex().gap(px(2.0))
                 // The zoom label is relative to Fit, so Fit is 100% and 1:1 is actual pixels.
-                .child(wide("fit", "Fit", "Fit to window (100%)", Action::Fit)).child(wide("one", "1:1", "Actual pixels (1:1)", Action::One)));
+                .child(wide("fit", "По размеру", "Вписать в окно (100%)", Action::Fit)).child(wide("one", "1:1", "Исходный размер (1:1)", Action::One)));
         div().flex().flex_1().min_w_0().h_full()
             .child(div().id("viewer-tools").w(px(84.0)).flex_none().p_2().flex().flex_col().gap_1().overflow_y_scroll().border_r_1().border_color(rgb(theme::BORDER)).bg(rgb(theme::SURFACE))
                 .child(navigator)
                 .child(self.zoom_control(cx))
                 .child(div().flex_1())
-                .child(hint(self.control("bitmap-layer", "Bitmap", self.document.is_some(), layer == 0, Action::Layer(0), cx).aria_label("Bitmap (hold B)"), "Show the source image. Hold B to compare."))
-                .child(hint(self.control("segments-layer", "Regions", self.document.as_ref().is_some_and(|doc| doc.segments.is_some()), layer == 1, Action::Layer(1), cx).aria_label("Segmentation"), "Show the colored regions used for tracing."))
-                .child(hint(self.control("vector-layer", "Vector", self.document.as_ref().is_some_and(|doc| doc.display_vectors.is_some()), layer == 2, Action::Layer(2), cx).aria_label("Vector (hold V)"), "Show the vector result. Hold V to compare."))
-                .child(self.control("paths", "Paths", self.document.as_ref().is_some_and(|doc| doc.display_vectors.is_some()), paths, Action::Paths, cx)))
+                .child(hint(self.control("bitmap-layer", "Растр", self.document.is_some(), layer == 0, Action::Layer(0), cx).aria_label("Bitmap (hold B)"), "Показать исходное изображение. Удерживайте B для сравнения."))
+                .child(hint(self.control("segments-layer", "Области", self.document.as_ref().is_some_and(|doc| doc.segments.is_some()), layer == 1, Action::Layer(1), cx).aria_label("Segmentation"), "Показать цветные области для трассировки."))
+                .child(hint(self.control("vector-layer", "Vector", self.document.as_ref().is_some_and(|doc| doc.display_vectors.is_some()), layer == 2, Action::Layer(2), cx).aria_label("Vector (hold V)"), "Показать векторный результат. Удерживайте V для сравнения."))
+                .child(self.control("paths", "Контуры", self.document.as_ref().is_some_and(|doc| doc.display_vectors.is_some()), paths, Action::Paths, cx)))
             .child(div().id("viewport").relative().flex_1().min_w_0().h_full().overflow_hidden().bg(rgb(theme::VIEWPORT))
                 // Image paint and input share the content bounds, not the scrollbar strips.
                 .child(div().id("image-viewport").absolute().inset_0().right(px(zoom::SCROLLBAR_EXTENT as f32)).bottom(px(zoom::SCROLLBAR_EXTENT as f32)).overflow_hidden()
@@ -1539,8 +1539,8 @@ impl OpenVectorApp {
                     .w(px((self.view.image.width * self.view.zoom) as f32)).h(px((self.view.image.height * self.view.zoom) as f32)))))
                 .child(paint)
                 .when(self.document.is_none(), |d| d.child(div().absolute().inset_0().flex().items_center().justify_center().text_color(rgb(theme::MUTED)).flex_col().gap_3().child(gpui::svg().path("image").size(px(40.0)).text_color(rgb(theme::MUTED)))
-                    .child("Turn an image into editable vectors")
-                    .child(self.control("empty-open", "Open image", !self.busy, false, Action::Open, cx))
+                    .child("Преобразуйте изображение в редактируемые векторные объекты")
+                    .child(self.control("empty-open", "Открыть изображение", !self.busy, false, Action::Open, cx))
                     .child("or drop an image here · Ctrl+O to browse"))))
                 .child(self.scrollbar(false, cx)).child(self.scrollbar(true, cx))
                 // 100% means the image fills the view (Fit); actual pixels use 1:1.
@@ -1563,13 +1563,13 @@ impl OpenVectorApp {
         };
         let actions = match dialog {
             // Actions sit on the right, the confirming one filled with the accent.
-            Dialog::About => div().flex().justify_end().child(self.control("dialog-close", "Close", true, false, Action::Dismiss, cx).px_4()),
+            Dialog::About => div().flex().justify_end().child(self.control("dialog-close", "Закрыть", true, false, Action::Dismiss, cx).px_4()),
             Dialog::PasteImage(bytes) => div().flex().justify_end().gap_2()
-                .child(self.control("paste-cancel", "Cancel", true, false, Action::Dismiss, cx).track_focus(&self.confirmation_cancel))
-                .child(self.primary("paste-confirm", "Paste image", true, Action::ConfirmPaste(bytes.clone()), cx).px_4()),
-            Dialog::BatchOverwrite(_) => div().flex().justify_end().gap_2().child(self.control("dialog-cancel", "Cancel", true, false, Action::BatchDecision(OverwriteDecision::Cancel), cx))
-                .child(self.control("dialog-skip", "Skip existing", true, false, Action::BatchDecision(OverwriteDecision::Skip), cx).debug_selector(|| "dialog-skip".into()))
-                .child(self.control("dialog-overwrite", "Overwrite", true, false, Action::BatchDecision(OverwriteDecision::Overwrite), cx)),
+                .child(self.control("paste-cancel", "Отмена", true, false, Action::Dismiss, cx).track_focus(&self.confirmation_cancel))
+                .child(self.primary("paste-confirm", "Вставить изображение", true, Action::ConfirmPaste(bytes.clone()), cx).px_4()),
+            Dialog::BatchOverwrite(_) => div().flex().justify_end().gap_2().child(self.control("dialog-cancel", "Отмена", true, false, Action::BatchDecision(OverwriteDecision::Cancel), cx))
+                .child(self.control("dialog-skip", "Пропустить существующие", true, false, Action::BatchDecision(OverwriteDecision::Skip), cx).debug_selector(|| "dialog-skip".into()))
+                .child(self.control("dialog-overwrite", "Перезаписать", true, false, Action::BatchDecision(OverwriteDecision::Overwrite), cx)),
             Dialog::Form(_) => unreachable!("workflow dialogs return above"),
         };
         Some(div().absolute().inset_0().flex().items_center().justify_center().bg(gpui::rgba(0x00000099)).occlude().child(
@@ -1584,7 +1584,7 @@ impl Render for OpenVectorApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Quick operations (most option changes) finish well inside BUSY_GRACE.
         // Painting them as idle avoids the whole UI dimming and the status line
-        // flashing "Processing" for one frame. Clicks are still refused while busy.
+        // flashing "Обработка…" for one frame. Clicks are still refused while busy.
         let grace = self.busy && self.busy_since.as_ref().is_some_and(|(since, _)| since.elapsed() < BUSY_GRACE);
         let held = grace.then(|| {
             let status = self.busy_since.as_ref().map(|(_, status)| status.clone()).unwrap_or_default();
@@ -1646,19 +1646,19 @@ impl OpenVectorApp {
             // Ctrl+V and drag-and-drop, so it no longer needs a header button.
             .child(div().h(px(theme::HEADER_HEIGHT)).flex_none().px_3().flex().items_center().gap_2().border_b_1().border_color(rgb(theme::BORDER)).bg(rgb(theme::SURFACE))
                 .child(gpui::svg().path("logo").size(px(20.0)).flex_none().mr_3().text_color(rgb(theme::TEXT)))
-                .child(self.control("open", "Open", !self.busy, false, Action::Open, cx))
-                .child(self.control("batch", if self.batch.is_some() { "Single image" } else { "Batch" }, !self.busy, self.batch.is_some(), Action::Batch, cx))
-                .child(self.control("export", "Export", !self.busy && self.batch.is_none() && self.document.as_ref().is_some_and(|doc| doc.vectors.is_some()), false, Action::Export, cx))
+                .child(self.control("open", "Открыть", !self.busy, false, Action::Open, cx))
+                .child(self.control("batch", if self.batch.is_some() { "Одно изображение" } else { "Пакетная обработка" }, !self.busy, self.batch.is_some(), Action::Batch, cx))
+                .child(self.control("export", "Экспорт", !self.busy && self.batch.is_none() && self.document.as_ref().is_some_and(|doc| doc.vectors.is_some()), false, Action::Export, cx))
                 .child(div().flex_1())
-                .child(self.control("reset-application", "Reset application", !self.busy, false, Action::Workflow(WorkflowAction::ResetApplication), cx))
-                .child(self.control("about", "About", !self.busy, false, Action::About, cx)))
+                .child(self.control("reset-application", "Сбросить настройки приложения", !self.busy, false, Action::Workflow(WorkflowAction::ResetApplication), cx))
+                .child(self.control("about", "О программе", !self.busy, false, Action::About, cx)))
             .child(div().flex_1().min_h_0().child(content))
             // Status bar: the open file, then what the app is doing.
             .child(div().h(px(theme::FOOTER_HEIGHT)).flex_none().px_3().flex().items_center().gap_3().border_t_1().border_color(rgb(theme::BORDER)).bg(rgb(theme::SURFACE))
                 .when(!filename.is_empty(), |d| d.child(div().flex_none().max_w(px(360.0)).truncate().child(filename)).child(div().text_color(rgb(theme::MUTED)).child("·")))
                 .child(div().id("status").role(if self.error { Role::Alert } else { Role::Status }).aria_label(self.status.clone()).flex_1().min_w_0().truncate().text_color(rgb(if self.error { theme::DANGER } else { theme::MUTED })).child(self.status.clone()))
                 .when(self.busy, |d| d.child(div().w(px(120.0)).h(px(2.0)).bg(rgb(theme::BORDER)).child(div().w(px((self.progress.clamp(0.0, 100.0) * 1.2) as f32)).h_full().bg(rgb(theme::ACCENT))))
-                    .child(self.control("cancel", "Cancel", true, false, Action::Cancel, cx))))
+                    .child(self.control("cancel", "Отмена", true, false, Action::Cancel, cx))))
             .children(self.modal(cx))
     }
 }
