@@ -21,10 +21,11 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
     let mut origin = SourceOrigin::Path;
     let mut has_alpha = false;
     let mut stamp_mode = false;
+    let mut original_bytes: Option<Arc<Vec<u8>>> = None;
     let mut source = None;
     let mut display = DisplayScene::default();
     move |command| {
-        let source_may_change = matches!(&command, Command::Open { .. } | Command::PasteImage { .. } | Command::PrepareSource { .. } | Command::Batch { .. } | Command::Reset(_));
+        let source_may_change = matches!(&command, Command::Open { .. } | Command::PasteImage { .. } | Command::ApplyStampSettings(_) | Command::PrepareSource { .. } | Command::Batch { .. } | Command::Reset(_));
         let exported = matches!(&command, Command::Export { .. } | Command::BitmapExport { .. } | Command::PrepareDrag { .. });
         let refresh_vectors = matches!(&command, Command::Automatic(_) | Command::Process { .. } | Command::Profile { .. } | Command::Batch { .. } | Command::Edit { action: "finish", .. });
         let mut source_changed = false;
@@ -41,7 +42,7 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
                 openvector::document_controls::read_document_settings(&settings).map_err(|error| error.to_string())?;
                 document.reset(); document.commit_settings(&settings)?;
                 committed_count = input_count(&settings, committed_count);
-                source = None; filename.clear(); has_alpha = false; stamp_mode = false; source_changed = true; Ok(())
+                source = None; original_bytes = None; filename.clear(); has_alpha = false; stamp_mode = false; source_changed = true; Ok(())
             })(),
             Command::Commit(settings) => document.commit_settings(&settings).map(|()| {
                 committed_count = input_count(&settings, committed_count);
@@ -65,6 +66,7 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
                 let retained = document.state().original.width != 0;
                 stamp_mode = settings["stampMode"].as_bool().unwrap_or(false);
                 has_alpha = admit_source(&mut document, &bytes, &path, &settings, &cancelled)?;
+                original_bytes = Some(Arc::new(bytes));
                 if retained { committed_count = input_count(&settings, committed_count); }
                 filename = path; origin = SourceOrigin::Path; source_changed = true;
                 Ok(())
@@ -76,7 +78,18 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
                 let alpha = admit_source(&mut document, &bytes, &suggested, &settings, &cancelled)
                     .map_err(|error| if error == CANCEL_TASK { error } else { format!("Cannot paste image: {error}") })?;
                 if retained { committed_count = input_count(&settings, committed_count); }
+                original_bytes = Some(bytes.clone());
                 filename = suggested; origin = SourceOrigin::Clipboard; has_alpha = alpha; source_changed = true;
+                Ok(())
+            })(),
+            Command::ApplyStampSettings(settings) => (|| {
+                let bytes = original_bytes.as_ref().ok_or("Нет исходного изображения для повторной обработки. Откройте изображение заново.")?.clone();
+                let alpha = admit_source(&mut document, &bytes, &filename, &settings, &cancelled)?;
+                stamp_mode = settings["stampMode"].as_bool().unwrap_or(false);
+                has_alpha = alpha;
+                committed_count = input_count(&settings, committed_count);
+                source_changed = true;
+                display = DisplayScene::default();
                 Ok(())
             })(),
             Command::Automatic(input) => {
@@ -169,6 +182,7 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
                 }
             },
             Command::Batch { queue, profile, options } => {
+                original_bytes = None;
                 let settings = openvector::settings_profile::batch_profile_controls(&profile);
                 let mut selected_profile = profile.clone();
                 let mut last_was_load = false;
