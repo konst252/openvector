@@ -214,18 +214,18 @@ mod tests {
     #[test]
     fn speckle_removal_keeps_large_shapes_and_removes_isolated_pixels() {
         let source = pixels(&[
-            0,255,255,255,255,
-            255,0,0,0,255,
-            255,0,0,0,255,
-            255,0,0,0,255,
             255,255,255,255,0,
+            255,0,0,0,255,
+            255,0,0,0,255,
+            255,0,0,0,255,
+            0,255,255,255,255,
         ]);
         let image = threshold_bgra(5, 5, &source, ThresholdOptions {
             threshold: 127, minimum_component_pixels: 2, invert: false,
         }).unwrap();
-        assert_eq!(&image.bgra[0..4], &[255,255,255,255]);
-        assert_eq!(&image.bgra[96..100], &[255,255,255,255]);
-        assert_eq!(&image.bgra[24..28], &[0,0,0,255]);
+        assert_eq!(&image.bgra[16..20], &[255,255,255,255]);
+        assert_eq!(&image.bgra[80..84], &[255,255,255,255]);
+        assert_eq!(&image.bgra[48..52], &[0,0,0,255]);
     }
 
     #[test]
