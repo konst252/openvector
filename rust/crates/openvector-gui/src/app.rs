@@ -24,7 +24,7 @@ pub fn install_app_menu(cx: &mut App) {
 
 #[derive(Clone)]
 enum Action {
-    Open, PasteImage, ConfirmPaste(Arc<Vec<u8>>), ApplyStampSettings, ToggleStampWorkspace, Batch, BatchAdd, BatchRemove(usize), BatchStart, BatchFolder, BatchAutoColors,
+    Open, PasteImage, ConfirmPaste(Arc<Vec<u8>>), ApplyStampSettings, ToggleStampWorkspace, ToggleStampOriginal, Batch, BatchAdd, BatchRemove(usize), BatchStart, BatchFolder, BatchAutoColors,
     Next, Back, Start, Automatic, Basic, Advanced,
     SourceSizing(bool),
     Set(&'static str, Value), Number(&'static str, i32), Toggle(&'static str),
@@ -97,6 +97,7 @@ pub struct OpenVectorApp {
     stamp_invert: bool,
     stamp_thickness_pixels: i32,
     stamp_workspace: bool,
+    stamp_show_original: bool,
     pub document: Option<DocumentView>,
     pub view: ViewerView,
     pub input: ViewerInput,
@@ -175,7 +176,7 @@ impl OpenVectorApp {
         let mut batch_queue = BatchQueue::new(&directory, &directory);
         batch_queue.export_directory = preferences.batch_directory.to_string_lossy().into_owned();
         let source_directory = preferences.source_directory.clone();
-        let app = Self { wizard, settings: selected.settings, stamp_mode: false, stamp_threshold: 128, stamp_minimum_pixels: 0, stamp_invert: false, stamp_thickness_pixels: 0, stamp_workspace: false, document: None, view: ViewerView::default(),
+        let app = Self { wizard, settings: selected.settings, stamp_mode: false, stamp_threshold: 128, stamp_minimum_pixels: 0, stamp_invert: false, stamp_thickness_pixels: 0, stamp_workspace: false, stamp_show_original: false, document: None, view: ViewerView::default(),
             input: ViewerInput::default(), status: initial_error.clone().unwrap_or_else(|| "Готово".into()),
             error: initial_error.is_some(), busy: false, batch: None, batch_log: Vec::new(),
             preferences, workflows, worker, pending: VecDeque::new(), pending_processing: 0, in_flight: None, destination: None, busy_since: None,
@@ -715,6 +716,7 @@ impl OpenVectorApp {
             Action::PasteImage => self.paste_image(cx),
             Action::ApplyStampSettings => self.enqueue(Command::ApplyStampSettings(self.task_input()), None, cx),
             Action::ToggleStampWorkspace => { self.stamp_workspace = !self.stamp_workspace; if self.stamp_workspace { self.stamp_mode = true; if self.document.is_some() { self.enqueue(Command::ApplyStampSettings(self.task_input()), None, cx); } } cx.notify(); },
+            Action::ToggleStampOriginal => { self.stamp_show_original = !self.stamp_show_original; cx.notify(); },
             Action::ConfirmPaste(bytes) => { self.close_dialog(window, cx); self.import_clipboard(bytes, cx); }
             Action::Recent(path) => self.open(path, cx),
             Action::Batch => {
@@ -1117,6 +1119,7 @@ impl OpenVectorApp {
                 .child(self.check("stampInvert", "Инвертировать чёрное и белое", self.stamp_invert, cx))
                 .child(self.number("stampThicknessPixels", "Изменение толщины линий (пикс.)", self.stamp_thickness_pixels, cx))
                 .child(self.primary("stamp-apply", "Пересчитать изображение", !self.busy, Action::ApplyStampSettings, cx))
+                .child(self.control("stamp-compare", if self.stamp_show_original { "Показать обработанный результат" } else { "Показать оригинал" }, self.document.as_ref().is_some_and(|doc| doc.original_source.is_some()), self.stamp_show_original, Action::ToggleStampOriginal, cx))
                 .child(section("3. Дальнейшая векторизация"))
                 .child(div().text_color(rgb(theme::MUTED)).child("После настройки растра перейдите в обычный режим и выполните этапы векторизации. Экспорт SVG станет доступен после построения векторов."))
                 .child(self.control("stamp-continue", "Перейти к векторизации", !self.busy, false, Action::ToggleStampWorkspace, cx)))
@@ -1504,7 +1507,7 @@ impl OpenVectorApp {
         let scene = self.document.as_ref().and_then(|doc| doc.display_vectors.clone());
         let removed = if self.wizard.page == Page::Background { self.document.as_ref().and_then(|doc| doc.display_removed.clone()) } else { None };
         let view = self.view.clone(); let paths = self.show_paths;
-        let image = if layer == 1 { self.document.as_ref().and_then(|doc| doc.segments.clone()) } else { self.source_image.clone() };
+        let image = if layer == 1 { self.document.as_ref().and_then(|doc| doc.segments.clone()) } else if self.stamp_workspace && self.stamp_show_original { self.document.as_ref().and_then(|doc| doc.original_source.clone()) } else { self.source_image.clone() };
         let measure = cx.entity().downgrade();
         let scrollbar_move = cx.entity().downgrade();
         let scrollbar_release = scrollbar_move.clone();
