@@ -1103,7 +1103,7 @@ impl OpenVectorApp {
     /// the stamp-specific controls in one place instead of hiding them in settings.
     fn stamp_workspace_panel(&self, cx: &Context<Self>) -> Div {
         div().w(px(360.0)).h_full().flex_none().flex().flex_col().gap_3().p_3().overflow_y_scroll()
-            .child(div().text_size(px(20.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Подготовка макета штампа"))
+            .child(div().text_size(px(20.0)).child("Подготовка макета штампа"))
             .child(div().text_color(rgb(theme::MUTED)).child("Рабочий режим для чёрно-белых макетов под лазерную гравировку. Исходное изображение сохраняется отдельно от результата обработки."))
             .child(section("1. Исходное изображение"))
             .child(self.control("stamp-open", "Открыть изображение", !self.busy, false, Action::Open, cx))
