@@ -714,7 +714,7 @@ impl OpenVectorApp {
             Action::Open => self.choose_files(false, cx),
             Action::PasteImage => self.paste_image(cx),
             Action::ApplyStampSettings => self.enqueue(Command::ApplyStampSettings(self.task_input()), None, cx),
-            Action::ToggleStampWorkspace => { self.stamp_workspace = !self.stamp_workspace; if self.stamp_workspace { self.stamp_mode = true; } cx.notify(); },
+            Action::ToggleStampWorkspace => { self.stamp_workspace = !self.stamp_workspace; if self.stamp_workspace { self.stamp_mode = true; if self.document.is_some() { self.enqueue(Command::ApplyStampSettings(self.task_input()), None, cx); } } cx.notify(); },
             Action::ConfirmPaste(bytes) => { self.close_dialog(window, cx); self.import_clipboard(bytes, cx); }
             Action::Recent(path) => self.open(path, cx),
             Action::Batch => {
