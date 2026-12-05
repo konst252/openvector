@@ -188,6 +188,7 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
             },
             Command::Batch { queue, profile, options } => {
                 original_bytes = None;
+                original_source = None;
                 let settings = openvector::settings_profile::batch_profile_controls(&profile);
                 let mut selected_profile = profile.clone();
                 let mut last_was_load = false;
