@@ -22,6 +22,7 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
     let mut has_alpha = false;
     let mut stamp_mode = false;
     let mut original_bytes: Option<Arc<Vec<u8>>> = None;
+    let mut original_source: Option<Arc<gpui::RenderImage>> = None;
     let mut source = None;
     let mut display = DisplayScene::default();
     move |command| {
@@ -42,7 +43,7 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
                 openvector::document_controls::read_document_settings(&settings).map_err(|error| error.to_string())?;
                 document.reset(); document.commit_settings(&settings)?;
                 committed_count = input_count(&settings, committed_count);
-                source = None; original_bytes = None; filename.clear(); has_alpha = false; stamp_mode = false; source_changed = true; Ok(())
+                source = None; original_bytes = None; original_source = None; filename.clear(); has_alpha = false; stamp_mode = false; source_changed = true; Ok(())
             })(),
             Command::Commit(settings) => document.commit_settings(&settings).map(|()| {
                 committed_count = input_count(&settings, committed_count);
@@ -64,6 +65,8 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
             Command::Open { path, settings } => (|| {
                 let bytes = std::fs::read(&path).map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
                 let retained = document.state().original.width != 0;
+                let decoded_original = decode_image(&bytes).map_err(|error| error.to_string())?;
+                original_source = Some(Bitmap { width: decoded_original.width, height: decoded_original.height, bgra: decoded_original.bgra.clone() }.into_render_image());
                 stamp_mode = settings["stampMode"].as_bool().unwrap_or(false);
                 has_alpha = admit_source(&mut document, &bytes, &path, &settings, &cancelled)?;
                 original_bytes = Some(Arc::new(bytes));
@@ -74,6 +77,8 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
             Command::PasteImage { bytes, directory, settings } => (|| {
                 let suggested = directory.join("clipboard.png");
                 let retained = document.state().original.width != 0;
+                let decoded_original = decode_image(&bytes).map_err(|error| error.to_string())?;
+                original_source = Some(Bitmap { width: decoded_original.width, height: decoded_original.height, bgra: decoded_original.bgra.clone() }.into_render_image());
                 stamp_mode = settings["stampMode"].as_bool().unwrap_or(false);
                 let alpha = admit_source(&mut document, &bytes, &suggested, &settings, &cancelled)
                     .map_err(|error| if error == CANCEL_TASK { error } else { format!("Cannot paste image: {error}") })?;
@@ -258,7 +263,7 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
                 source = Some(Bitmap { width: original.width, height: original.height, bgra: original.bgra.clone() }.into_render_image());
             }
             let alpha_type = document.source_alpha_type();
-            match presentation(&document, &filename, origin, has_alpha, alpha_type, committed_count, source.as_ref().expect("loaded source"), &mut display, refresh_vectors) {
+            match presentation(&document, &filename, origin, has_alpha, alpha_type, committed_count, source.as_ref().expect("loaded source"), original_source.as_ref(), &mut display, refresh_vectors) {
                 Ok(view) => { if events.send(Event::Document(view)).is_err() { return false; } result }
                 Err(error) => result.and(Err(error)),
             }
@@ -401,7 +406,7 @@ impl DisplayScene {
     }
 }
 
-fn presentation(document: &ImageDocument, filename: &Path, origin: SourceOrigin, has_alpha: bool, source_alpha_type: u8, committed_count: i32, source: &Arc<gpui::RenderImage>, display: &mut DisplayScene, refresh_vectors: bool) -> Result<DocumentView, String> {
+fn presentation(document: &ImageDocument, filename: &Path, origin: SourceOrigin, has_alpha: bool, source_alpha_type: u8, committed_count: i32, source: &Arc<gpui::RenderImage>, original_source: Option<&Arc<gpui::RenderImage>>, display: &mut DisplayScene, refresh_vectors: bool) -> Result<DocumentView, String> {
     let state = document.state();
     let mut editor = document.editing_state();
     let background = document.background_state();
@@ -426,7 +431,7 @@ fn presentation(document: &ImageDocument, filename: &Path, origin: SourceOrigin,
         committed_count, has_committed_edits: document.has_committed_edits(),
         has_applied_edits: document.has_applied_edits(), editing_changed: document.editing_changed(),
         palettes: state.palettes.clone(),
-        settings: state.settings.clone(), source: source.clone(),
+        settings: state.settings.clone(), source: source.clone(), original_source: original_source.cloned(),
         segments, vectors, removed, display_vectors: display.vectors.clone(), display_removed: display.removed.clone(),
         undo: if background.active { !background.undo.is_empty() } else { editor.as_ref().is_some_and(|editor| !editor.undo.is_empty()) },
         redo: if background.active { !background.redo.is_empty() } else { editor.as_ref().is_some_and(|editor| !editor.redo.is_empty()) },
