@@ -51,6 +51,42 @@ impl Scene {
             }
         }
     }
+    /// Render black stamp vector contours with a user-selected overlay color and opacity.
+    pub fn paint_overlay(&self, bounds: Bounds<Pixels>, view: &ViewerView, color_rgb: u32, opacity: f32, stroke_outline: bool, window: &mut Window) {
+        let at = |x: f64, y: f64| point(bounds.origin.x + px((view.origin.x + x * view.zoom) as f32),
+            bounds.origin.y + px((view.origin.y + y * view.zoom) as f32));
+        let alpha = (opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+        let fill_rgba = ((color_rgb & 0x00ff_ffff) << 8) | alpha;
+        let stroke_rgba = ((color_rgb & 0x00ff_ffff) << 8) | alpha.max(180);
+        for shape in &self.shapes {
+            // Skip white background shapes when overlaying stamp vectors onto the original image.
+            let r = (shape.color >> 24) & 0xff;
+            let g = (shape.color >> 16) & 0xff;
+            let b = (shape.color >> 8) & 0xff;
+            if r >= 128 && g >= 128 && b >= 128 {
+                continue;
+            }
+            let passes = if stroke_outline { &[false, true][..] } else { &[false][..] };
+            for &stroke in passes {
+                let mut builder = if stroke {
+                    PathBuilder::stroke(px(1.2))
+                } else {
+                    PathBuilder::fill().with_style(gpui::PathStyle::Fill(gpui::FillOptions::even_odd()))
+                };
+                for segment in &shape.segments {
+                    match *segment {
+                        Segment::Move(x, y) => builder.move_to(at(x, y)),
+                        Segment::Line(x, y) => builder.line_to(at(x, y)),
+                        Segment::Cubic(p) => builder.cubic_bezier_to(at(p[4], p[5]), at(p[0], p[1]), at(p[2], p[3])),
+                        Segment::Close => builder.close(),
+                    }
+                }
+                if let Ok(path) = builder.build() {
+                    window.paint_path(path, rgba(if stroke { stroke_rgba } else { fill_rgba }));
+                }
+            }
+        }
+    }
 }
 impl VectorWriter for Scene {
     type Error = VectorOutputError;

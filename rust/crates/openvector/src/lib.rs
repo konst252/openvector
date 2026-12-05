@@ -45,6 +45,7 @@ pub mod jpeg_coefficients;
 pub mod jpeg_input;
 pub mod palette;
 pub mod pdf;
+pub mod pdf_input;
 pub mod pixel_input;
 pub mod pixel_map;
 pub mod profile_palette;

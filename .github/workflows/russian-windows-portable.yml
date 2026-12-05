@@ -48,6 +48,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: OpenVector-Russian-Windows-x64
-          path: windows-packages/*-portable.zip
+          path: |
+            windows-packages/*-portable.zip
+            windows-packages/*-Setup.exe
           if-no-files-found: error
           retention-days: 30

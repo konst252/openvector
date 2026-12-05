@@ -8,6 +8,9 @@ mod workflows;
 use workflows::{Form, WorkflowAction, Workflows};
 #[path = "app-drag-result.rs"]
 mod drag_result;
+#[path = "stamp_workspace.rs"]
+mod stamp_workspace;
+use stamp_workspace::{PdfImportDialog, StampAction, StampCompareMode, StampWorkspaceState};
 
 gpui::actions!(openvector, [Quit]);
 
@@ -38,7 +41,7 @@ enum Action {
     Workflow(WorkflowAction),
 }
 #[derive(Clone)]
-enum Dialog { About, PasteImage(Arc<Vec<u8>>), BatchOverwrite(Vec<String>), Form(Form) }
+enum Dialog { About, PasteImage(Arc<Vec<u8>>), BatchOverwrite(Vec<String>), Form(Form), PdfImport(PdfImportDialog) }
 /// Export shape layouts: stored preference value, button label, hint for the
 /// selected choice. Values are the CLI/API names and stay unchanged.
 const SHAPE_LAYOUTS: [(&str, &str, &str); 3] = [
@@ -98,6 +101,7 @@ pub struct OpenVectorApp {
     stamp_thickness_pixels: i32,
     stamp_workspace: bool,
     stamp_show_original: bool,
+    stamp: StampWorkspaceState,
     pub document: Option<DocumentView>,
     pub view: ViewerView,
     pub input: ViewerInput,
@@ -176,7 +180,7 @@ impl OpenVectorApp {
         let mut batch_queue = BatchQueue::new(&directory, &directory);
         batch_queue.export_directory = preferences.batch_directory.to_string_lossy().into_owned();
         let source_directory = preferences.source_directory.clone();
-        let app = Self { wizard, settings: selected.settings, stamp_mode: false, stamp_threshold: 128, stamp_minimum_pixels: 0, stamp_invert: false, stamp_thickness_pixels: 0, stamp_workspace: false, stamp_show_original: false, document: None, view: ViewerView::default(),
+        let app = Self { wizard, settings: selected.settings, stamp_mode: false, stamp_threshold: 128, stamp_minimum_pixels: 0, stamp_invert: false, stamp_thickness_pixels: 0, stamp_workspace: false, stamp_show_original: false, stamp: StampWorkspaceState::default(), document: None, view: ViewerView::default(),
             input: ViewerInput::default(), status: initial_error.clone().unwrap_or_else(|| "Готово".into()),
             error: initial_error.is_some(), busy: false, batch: None, batch_log: Vec::new(),
             preferences, workflows, worker, pending: VecDeque::new(), pending_processing: 0, in_flight: None, destination: None, busy_since: None,
@@ -207,7 +211,12 @@ impl OpenVectorApp {
             || document.editing_changed)
     }
     fn open_accepted(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.enqueue(Command::Open { path, settings: self.task_input() }, Some(Page::Mode), cx);
+        if path.extension().is_some_and(|ext| ext.to_string_lossy().eq_ignore_ascii_case("pdf")) {
+            self.enqueue(Command::InspectPdf { path }, None, cx);
+        } else {
+            let destination = (!self.stamp_workspace).then_some(Page::Mode);
+            self.enqueue(Command::Open { path, settings: self.task_input() }, destination, cx);
+        }
     }
     fn paste_image(&mut self, cx: &mut Context<Self>) {
         if self.busy || self.dialog.is_some() { return; }
@@ -261,7 +270,7 @@ impl OpenVectorApp {
     }
     fn enqueue(&mut self, command: Command, destination: Option<Page>, cx: &mut Context<Self>) {
         self.automatic_task = None;
-        if matches!(&command, Command::Open { .. } | Command::PasteImage { .. } | Command::Reset(_) | Command::Batch { .. }) {
+        if matches!(&command, Command::Open { .. } | Command::OpenPdfPage { .. } | Command::PasteImage { .. } | Command::Reset(_) | Command::Batch { .. }) {
             self.automatic.reset();
             self.scrollbar_interaction = None;
         } else { self.automatic.suspend(); }
@@ -275,7 +284,7 @@ impl OpenVectorApp {
         let kind = WorkKind::of(&command);
         self.pending_processing -= usize::from(kind == WorkKind::Processing);
         let Some(worker) = self.worker.as_ref() else { self.fail("Модуль обработки изображений недоступен.", cx); return; };
-        self.loading_source = matches!(&command, Command::Open { .. } | Command::PasteImage { .. });
+        self.loading_source = matches!(&command, Command::Open { .. } | Command::OpenPdfPage { .. } | Command::PasteImage { .. });
         match worker.submit(command) {
             Ok(()) => {
                 if !self.busy { self.busy_since = Some((Instant::now(), self.status.clone())); }
@@ -311,6 +320,12 @@ impl OpenVectorApp {
                 // dispatching completion, even if the worker already returned.
                 Event::Progress { .. } | Event::Selection { .. } | Event::Fitting { .. } if cancelled => continue,
                 Event::Progress { stage, percent } => { self.status = stage; self.progress = percent; }
+                Event::PdfInspected { path, bytes, info } => match info {
+                    Ok(info) => {
+                        self.dialog = Some(Dialog::PdfImport(PdfImportDialog { path, bytes, info, page_1based: 1, dpi: 300 }));
+                    }
+                    Err(error) => self.fail(error, cx),
+                },
                 Event::SourcePrepared => self.source_sizing_consumed = true,
                 Event::DocumentCleared => {
                     self.close_document();
@@ -361,6 +376,11 @@ impl OpenVectorApp {
                             if let Err(error) = self.workflows.bitmap.source_changed(document.width, document.height) { self.fail(error, cx); }
                         }
                         if self.batch.is_none() && self.loading_source {
+                            self.stamp.regions.clear();
+                            self.stamp.selected_region = None;
+                            self.stamp.isolate_region_preview = false;
+                            self.stamp.history = vec![self.stamp.snapshot()];
+                            self.stamp.history_index = 0;
                             // Native load resets the sizing gate; a load started on Mode also
                             // passes the Source-exit boundary, which consumes the new gate.
                             // Apply both only once the worker admits the replacement, so a
@@ -408,6 +428,7 @@ impl OpenVectorApp {
                 Event::DragPrepared { request, result } => self.drag_prepared(request, result),
                 Event::Finished(result) => {
                     let result = if cancelled { Err("Cancelled".into()) } else { result };
+                    let was_loading = self.loading_source;
                     self.loading_source = false;
                     self.busy = false;
                     self.in_flight = None;
@@ -422,6 +443,9 @@ impl OpenVectorApp {
                             if !self.error { self.status = "Готово".into(); }
                             if let Some(page) = self.destination.take() { self.wizard.page = page; self.page_changed(cx); }
                             self.sync_automatic(false, cx);
+                            if was_loading && self.stamp_workspace && self.document.as_ref().is_some_and(|d| d.vectors.is_none()) {
+                                self.run_stamp_recompute(cx);
+                            }
                             if let Some(output) = self.smoke.clone() {
                                 if self.document.as_ref().is_some_and(|doc| doc.vectors.is_some()) {
                                     if self.smoke_exported { cx.quit(); }
@@ -714,8 +738,28 @@ impl OpenVectorApp {
             Action::Workflow(action) => self.workflow_action(action, window, cx),
             Action::Open => self.choose_files(false, cx),
             Action::PasteImage => self.paste_image(cx),
-            Action::ApplyStampSettings => self.enqueue(Command::ApplyStampSettings(self.task_input()), None, cx),
-            Action::ToggleStampWorkspace => { self.stamp_workspace = !self.stamp_workspace; if self.stamp_workspace { self.stamp_mode = true; if self.document.is_some() { self.enqueue(Command::ApplyStampSettings(self.task_input()), None, cx); } } cx.notify(); },
+            Action::ApplyStampSettings => {
+                self.sync_stamp_state_from_scalars();
+                if self.stamp_workspace {
+                    self.run_stamp_recompute(cx);
+                } else {
+                    self.enqueue(Command::ApplyStampSettings(self.task_input()), None, cx);
+                }
+            },
+            Action::ToggleStampWorkspace => {
+                self.stamp_workspace = !self.stamp_workspace;
+                self.stamp.active = self.stamp_workspace;
+                self.stamp.pane_bounds = Bounds::default();
+                self.viewport = Bounds::default();
+                if self.stamp_workspace {
+                    self.stamp_mode = true;
+                    self.sync_stamp_state_from_scalars();
+                    if self.document.is_some() {
+                        self.run_stamp_recompute(cx);
+                    }
+                }
+                cx.notify();
+            },
             Action::ToggleStampOriginal => { self.stamp_show_original = !self.stamp_show_original; cx.notify(); },
             Action::ConfirmPaste(bytes) => { self.close_dialog(window, cx); self.import_clipboard(bytes, cx); }
             Action::Recent(path) => self.open(path, cx),
@@ -945,8 +989,24 @@ impl OpenVectorApp {
             return;
         }
         if (key.modifiers.control || key.modifiers.platform) && !key.modifiers.alt {
+            if self.stamp_workspace && self.batch.is_none() {
+                if key.key == "s" { self.stamp_action(StampAction::ExportSvg, window, cx); cx.stop_propagation(); return; }
+                if key.key == "z" {
+                    let act = if key.modifiers.shift { StampAction::Redo } else { StampAction::Undo };
+                    self.stamp_action(act, window, cx); cx.stop_propagation(); return;
+                }
+                if key.key == "y" { self.stamp_action(StampAction::Redo, window, cx); cx.stop_propagation(); return; }
+            }
             let action = match key.key.as_str() { "o" => Some(Action::Open), "s" if self.batch.is_none() => Some(Action::Export), _ => None };
             if let Some(action) = action { self.dispatch(action, window, cx); cx.stop_propagation(); return; }
+        }
+        if self.stamp_workspace && self.batch.is_none() && key.key == "space" && self.focus.is_focused(window) {
+            match self.stamp.compare_mode {
+                StampCompareMode::Toggle => self.stamp_action(StampAction::ToggleCompareOriginal, window, cx),
+                StampCompareMode::Overlay => self.stamp_action(StampAction::ToggleOverlayEnabled, window, cx),
+                StampCompareMode::SideBySide => {}
+            }
+            cx.stop_propagation(); return;
         }
         // The inline settings name owns its keys while it is on screen: Enter
         // saves, and typed text must reach neither the viewer's held-layer keys
@@ -1099,30 +1159,6 @@ impl OpenVectorApp {
             .when(self.document.is_some() && self.batch.is_none(), |body| body
                 .child(self.primary("apply-stamp-settings", "Применить настройки", !self.busy, Action::ApplyStampSettings, cx)))
             .when(self.settings.advanced, |d| d.child(self.processing_controls(cx)))
-    }
-    /// Dedicated stamp-preparation workspace, separate from the legacy wizard.
-    /// Processing remains backed by the same document worker; this panel exposes
-    /// the stamp-specific controls in one place instead of hiding them in settings.
-    fn stamp_workspace_panel(&self, cx: &Context<Self>) -> Div {
-        div().id("stamp-workspace-panel").w(px(360.0)).h_full().flex_none().flex().flex_col().gap_3().p_3().overflow_y_scroll()
-            .child(div().text_size(px(20.0)).child("Подготовка макета штампа"))
-            .child(div().text_color(rgb(theme::MUTED)).child("Рабочий режим для чёрно-белых макетов под лазерную гравировку. Исходное изображение сохраняется отдельно от результата обработки."))
-            .child(section("1. Исходное изображение"))
-            .child(self.control("stamp-open", "Открыть изображение", !self.busy, false, Action::Open, cx))
-            .when(self.document.is_none(), |body| body.child(div().text_color(rgb(theme::MUTED)).child("Сначала загрузите PNG, JPEG, BMP или TIFF. Можно также перетащить файл в окно программы.")))
-            .when(self.document.is_some(), |body| body
-                .child(div().text_color(rgb(theme::MUTED)).child(format!("Размер: {} × {} пикселей", self.document.as_ref().map_or(0, |d| d.width), self.document.as_ref().map_or(0, |d| d.height))))
-                .child(section("2. Чёрно-белая обработка"))
-                .child(self.check("stampMode", "Включить режим штампа", self.stamp_mode, cx))
-                .child(self.number("stampThreshold", "Порог яркости", self.stamp_threshold, cx))
-                .child(self.number("stampMinimumPixels", "Удалять пятна меньше (пикс.)", self.stamp_minimum_pixels, cx))
-                .child(self.check("stampInvert", "Инвертировать чёрное и белое", self.stamp_invert, cx))
-                .child(self.number("stampThicknessPixels", "Изменение толщины линий (пикс.)", self.stamp_thickness_pixels, cx))
-                .child(self.primary("stamp-apply", "Пересчитать изображение", !self.busy, Action::ApplyStampSettings, cx))
-                .child(self.control("stamp-compare", if self.stamp_show_original { "Показать обработанный результат" } else { "Показать оригинал" }, self.document.as_ref().is_some_and(|doc| doc.original_source.is_some()), self.stamp_show_original, Action::ToggleStampOriginal, cx))
-                .child(section("3. Дальнейшая векторизация"))
-                .child(div().text_color(rgb(theme::MUTED)).child("После настройки растра перейдите в обычный режим и выполните этапы векторизации. Экспорт SVG станет доступен после построения векторов."))
-                .child(self.control("stamp-continue", "Перейти к векторизации", !self.busy, false, Action::ToggleStampWorkspace, cx)))
     }
     fn processing_controls(&self, cx: &Context<Self>) -> Div {
         div().flex().flex_col().gap_1()
@@ -1620,11 +1656,12 @@ impl OpenVectorApp {
     fn modal(&self, cx: &Context<Self>) -> Option<Div> {
         let dialog = self.dialog.as_ref()?;
         if let Dialog::Form(form) = dialog { return Some(self.form_modal(form, cx)); }
+        if let Dialog::PdfImport(pdf) = dialog { return Some(self.pdf_import_modal(pdf, cx)); }
         let (title, description) = match dialog {
             Dialog::About => ("About OpenVector", "OpenVector traces bitmap images into vector shapes you can edit, then saves them as SVG, PDF, EPS, AI, DXF or EMF.\n\nFree and open source under the GNU Affero General Public License, version 3.".to_string()),
             Dialog::PasteImage(_) => ("Replace image?", "Pasting a new image will discard your segmentation and background edits. Cancel to keep the current image.".to_string()),
             Dialog::BatchOverwrite(files) => ("Replace existing batch outputs?", files.join("\n")),
-            Dialog::Form(_) => unreachable!("workflow dialogs return above"),
+            Dialog::Form(_) | Dialog::PdfImport(_) => unreachable!("workflow dialogs return above"),
         };
         let actions = match dialog {
             // Actions sit on the right, the confirming one filled with the accent.
@@ -1635,7 +1672,7 @@ impl OpenVectorApp {
             Dialog::BatchOverwrite(_) => div().flex().justify_end().gap_2().child(self.control("dialog-cancel", "Отмена", true, false, Action::BatchDecision(OverwriteDecision::Cancel), cx))
                 .child(self.control("dialog-skip", "Пропустить существующие", true, false, Action::BatchDecision(OverwriteDecision::Skip), cx).debug_selector(|| "dialog-skip".into()))
                 .child(self.control("dialog-overwrite", "Перезаписать", true, false, Action::BatchDecision(OverwriteDecision::Overwrite), cx)),
-            Dialog::Form(_) => unreachable!("workflow dialogs return above"),
+            Dialog::Form(_) | Dialog::PdfImport(_) => unreachable!("workflow dialogs return above"),
         };
         Some(div().absolute().inset_0().flex().items_center().justify_center().bg(gpui::rgba(0x00000099)).occlude().child(
             div().id("dialog").role(Role::Dialog).aria_label(title).track_focus(&self.dialog_focus).tab_index(0).tab_stop(false).occlude()
@@ -1688,7 +1725,13 @@ impl OpenVectorApp {
             let title = if doc.origin == SourceOrigin::Clipboard { "[From clipboard]".into() } else { doc.filename.file_name().unwrap_or_default().to_string_lossy() };
             format!("{title}  ·  {} × {}", doc.width, doc.height)
         }).unwrap_or_default();
-        let content = if self.batch.is_some() { self.batch_panel(cx) } else { div().flex().size_full().min_h_0().child(self.viewer(cx)).child(if self.stamp_workspace { self.stamp_workspace_panel(cx) } else { self.wizard_panel(cx) }) };
+        let content = if self.batch.is_some() {
+            self.batch_panel(cx)
+        } else if self.stamp_workspace {
+            self.stamp_workspace_view(cx)
+        } else {
+            div().flex().size_full().min_h_0().child(self.viewer(cx)).child(self.wizard_panel(cx))
+        };
         div().id("openvector").track_focus(&self.focus).key_context("OpenVector").size_full().relative().flex().flex_col()
             .font_family("Geist").text_size(px(theme::UI_FONT_SIZE)).text_color(rgb(theme::TEXT)).bg(rgb(theme::BACKGROUND))
             .on_key_down(cx.listener(Self::key_down)).on_key_up(cx.listener(Self::key_up))
@@ -1712,8 +1755,16 @@ impl OpenVectorApp {
             .child(div().h(px(theme::HEADER_HEIGHT)).flex_none().px_3().flex().items_center().gap_2().border_b_1().border_color(rgb(theme::BORDER)).bg(rgb(theme::SURFACE))
                 .child(gpui::svg().path("logo").size(px(20.0)).flex_none().mr_3().text_color(rgb(theme::TEXT)))
                 .child(self.control("open", "Открыть", !self.busy, false, Action::Open, cx))
-                .child(self.control("batch", if self.batch.is_some() { "Одно изображение" } else { "Пакетная обработка" }, !self.busy, self.batch.is_some(), Action::Batch, cx))
-                .child(self.control("export", "Экспорт", !self.busy && self.batch.is_none() && self.document.as_ref().is_some_and(|doc| doc.vectors.is_some()), false, Action::Export, cx))
+                .when(!self.stamp_workspace, |bar| {
+                    bar.child(self.control("batch", if self.batch.is_some() { "Одно изображение" } else { "Пакетная обработка" }, !self.busy, self.batch.is_some(), Action::Batch, cx))
+                        .child(self.control("export", "Экспорт", !self.busy && self.batch.is_none() && self.document.as_ref().is_some_and(|doc| doc.vectors.is_some()), false, Action::Export, cx))
+                })
+                .when(self.stamp_workspace, |bar| {
+                    let has_vec = self.document.as_ref().is_some_and(|doc| doc.vectors.is_some());
+                    bar.child(primary_button("header-stamp-svg", "Сохранить SVG", !self.busy && has_vec).when(!self.busy && has_vec && self.dialog.is_none(), |d| {
+                        d.on_click(cx.listener(|app, _, window, cx| app.stamp_action(StampAction::ExportSvg, window, cx)))
+                    }))
+                })
                 .child(self.control("stamp-workspace", if self.stamp_workspace { "Обычный режим" } else { "Подготовка штампа" }, !self.busy && self.batch.is_none(), self.stamp_workspace, Action::ToggleStampWorkspace, cx))
                 .child(div().flex_1())
                 .child(self.control("reset-application", "Сбросить настройки приложения", !self.busy, false, Action::Workflow(WorkflowAction::ResetApplication), cx))

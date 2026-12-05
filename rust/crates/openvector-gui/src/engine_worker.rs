@@ -1,8 +1,12 @@
 use std::{path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc}};
 use std::time::Duration;
 use openvector::{batch_queue::OverwriteDecision, batch_runner::{BatchRunner, BatchEvent},
+    contour_fitting::FittedGeometry,
     export_options::{read_export_options, ExportOptions}, image_document::{ImageDocument, DocumentProgress, DocumentSnapshot, DocumentObserver, DocumentExportEnvironment, CANCEL_TASK},
-    image_input::{decode_image, resolve_image_filename}, pixel_input::quantize_qcolor_channels, stamp_trace::{prepare_stamp_bgra, StampTraceOptions},
+    image_input::{decode_image, resolve_image_filename},
+    pdf_input::{inspect_pdf, is_pdf, rasterize_pdf_page},
+    pixel_input::{quantize_qcolor_channels, DecodedImage},
+    stamp_trace::{export_stamp_transparent_png, prepare_stamp_bgra, prepare_stamp_with_regions, trace_stamp_with_regions, BinaryImage, StampTraceOptions},
     vector_output::VectorOutputInput};
 use serde_json::{Value, json};
 use crate::{jobs::{Bitmap, Command, DocumentView, Event, SourceOrigin}, viewer::paint::Scene};
@@ -22,13 +26,16 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
     let mut has_alpha = false;
     let mut stamp_mode = false;
     let mut original_bytes: Option<Arc<Vec<u8>>> = None;
+    let mut original_decoded: Option<Arc<DecodedImage>> = None;
     let mut original_source: Option<Arc<gpui::RenderImage>> = None;
+    let mut stamp_binary: Option<BinaryImage> = None;
+    let mut stamp_geometry: Option<FittedGeometry> = None;
     let mut source = None;
     let mut display = DisplayScene::default();
     move |command| {
-        let source_may_change = matches!(&command, Command::Open { .. } | Command::PasteImage { .. } | Command::ApplyStampSettings(_) | Command::PrepareSource { .. } | Command::Batch { .. } | Command::Reset(_));
-        let exported = matches!(&command, Command::Export { .. } | Command::BitmapExport { .. } | Command::PrepareDrag { .. });
-        let refresh_vectors = matches!(&command, Command::Automatic(_) | Command::Process { .. } | Command::Profile { .. } | Command::Batch { .. } | Command::Edit { action: "finish", .. });
+        let source_may_change = matches!(&command, Command::Open { .. } | Command::OpenPdfPage { .. } | Command::PasteImage { .. } | Command::ApplyStampSettings(_) | Command::ProcessStamp { .. } | Command::PrepareSource { .. } | Command::Batch { .. } | Command::Reset(_));
+        let exported = matches!(&command, Command::Export { .. } | Command::ExportStampPng { .. } | Command::BitmapExport { .. } | Command::PrepareDrag { .. } | Command::InspectPdf { .. });
+        let refresh_vectors = matches!(&command, Command::Automatic(_) | Command::Process { .. } | Command::ProcessStamp { .. } | Command::Profile { .. } | Command::Batch { .. } | Command::Edit { action: "finish", .. });
         let mut source_changed = false;
         // Status and work flag of this command's completed single-image fitting
         // task, set by the fitting stage observers. Batch work never sets it.
@@ -43,7 +50,9 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
                 openvector::document_controls::read_document_settings(&settings).map_err(|error| error.to_string())?;
                 document.reset(); document.commit_settings(&settings)?;
                 committed_count = input_count(&settings, committed_count);
-                source = None; original_bytes = None; original_source = None; filename.clear(); has_alpha = false; stamp_mode = false; source_changed = true; Ok(())
+                source = None; original_bytes = None; original_decoded = None; original_source = None;
+                stamp_binary = None; stamp_geometry = None; display = DisplayScene::default();
+                filename.clear(); has_alpha = false; stamp_mode = false; source_changed = true; Ok(())
             })(),
             Command::Commit(settings) => document.commit_settings(&settings).map(|()| {
                 committed_count = input_count(&settings, committed_count);
@@ -62,14 +71,79 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
                 source_recommendations = Some([classification.category, classification.quality, classification.palette_mode]);
                 Ok(())
             })(),
+            Command::InspectPdf { path } => {
+                let bytes = match std::fs::read(&path) {
+                    Ok(bytes) => Arc::new(bytes),
+                    Err(error) => {
+                        let msg = format!("Не удалось открыть {}: {error}", path.display());
+                        let _ = events.send(Event::PdfInspected { path, bytes: Arc::new(Vec::new()), info: Err(msg.clone()) });
+                        return events.send(Event::Finished(Err(msg))).is_ok();
+                    }
+                };
+                let info = inspect_pdf(&bytes);
+                let ok = info.as_ref().map(|_| ()).map_err(Clone::clone);
+                if events.send(Event::PdfInspected { path, bytes, info }).is_err() { return false; }
+                ok
+            },
+            Command::OpenPdfPage { path, bytes, page_index, dpi, settings } => (|| {
+                openvector::document_controls::read_document_settings(&settings).map_err(|error| error.to_string())?;
+                if cancelled.load(Ordering::Acquire) { return Err(CANCEL_TASK.into()); }
+                let decoded_original = rasterize_pdf_page(&bytes, page_index, dpi)?;
+                if cancelled.load(Ordering::Acquire) { return Err(CANCEL_TASK.into()); }
+                original_source = Some(Bitmap { width: decoded_original.width, height: decoded_original.height, bgra: decoded_original.bgra.clone() }.into_render_image());
+                let decoded_arc = Arc::new(decoded_original);
+                stamp_mode = settings["stampMode"].as_bool().unwrap_or(false);
+                stamp_binary = None; stamp_geometry = None; display = DisplayScene::default();
+                let (bgra, alpha) = if stamp_mode {
+                    let options = StampTraceOptions::from_json(&settings);
+                    let prepared = prepare_stamp_bgra(decoded_arc.width, decoded_arc.height, &decoded_arc.bgra, options)?;
+                    stamp_binary = Some(prepared.clone());
+                    (prepared.bgra, false)
+                } else {
+                    (decoded_arc.bgra.clone(), decoded_arc.has_alpha)
+                };
+                let retained = document.state().original.width != 0;
+                document.set_source(decoded_arc.width, decoded_arc.height, &bgra, alpha, -1.0)?;
+                if retained { document.commit_settings(&settings)?; }
+                document.clear_committed_palette();
+                original_decoded = Some(decoded_arc);
+                original_bytes = None;
+                has_alpha = alpha;
+                if retained { committed_count = input_count(&settings, committed_count); }
+                filename = path; origin = SourceOrigin::Path; source_changed = true;
+                Ok(())
+            })(),
             Command::Open { path, settings } => (|| {
                 let bytes = std::fs::read(&path).map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
                 let retained = document.state().original.width != 0;
-                let decoded_original = decode_image(&bytes).map_err(|error| error.to_string())?;
+                let decoded_original = if is_pdf(&bytes) {
+                    rasterize_pdf_page(&bytes, 0, 300)?
+                } else {
+                    decode_image(&bytes).map_err(|error| error.to_string())?
+                };
                 original_source = Some(Bitmap { width: decoded_original.width, height: decoded_original.height, bgra: decoded_original.bgra.clone() }.into_render_image());
                 stamp_mode = settings["stampMode"].as_bool().unwrap_or(false);
-                has_alpha = admit_source(&mut document, &bytes, &path, &settings, &cancelled)?;
-                original_bytes = Some(Arc::new(bytes));
+                stamp_binary = None; stamp_geometry = None; display = DisplayScene::default();
+                if is_pdf(&bytes) {
+                    let decoded_arc = Arc::new(decoded_original);
+                    let (bgra, alpha) = if stamp_mode {
+                        let prepared = prepare_stamp_bgra(decoded_arc.width, decoded_arc.height, &decoded_arc.bgra, StampTraceOptions::from_json(&settings))?;
+                        stamp_binary = Some(prepared.clone());
+                        (prepared.bgra, false)
+                    } else {
+                        (decoded_arc.bgra.clone(), decoded_arc.has_alpha)
+                    };
+                    document.set_source(decoded_arc.width, decoded_arc.height, &bgra, alpha, -1.0)?;
+                    if retained { document.commit_settings(&settings)?; }
+                    document.clear_committed_palette();
+                    original_decoded = Some(decoded_arc);
+                    original_bytes = None;
+                    has_alpha = alpha;
+                } else {
+                    has_alpha = admit_source(&mut document, &bytes, &path, &settings, &cancelled)?;
+                    original_decoded = Some(Arc::new(decoded_original));
+                    original_bytes = Some(Arc::new(bytes));
+                }
                 if retained { committed_count = input_count(&settings, committed_count); }
                 filename = path; origin = SourceOrigin::Path; source_changed = true;
                 Ok(())
@@ -80,19 +154,79 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
                 let decoded_original = decode_image(&bytes).map_err(|error| error.to_string())?;
                 original_source = Some(Bitmap { width: decoded_original.width, height: decoded_original.height, bgra: decoded_original.bgra.clone() }.into_render_image());
                 stamp_mode = settings["stampMode"].as_bool().unwrap_or(false);
+                stamp_binary = None; stamp_geometry = None; display = DisplayScene::default();
                 let alpha = admit_source(&mut document, &bytes, &suggested, &settings, &cancelled)
                     .map_err(|error| if error == CANCEL_TASK { error } else { format!("Cannot paste image: {error}") })?;
                 if retained { committed_count = input_count(&settings, committed_count); }
+                original_decoded = Some(Arc::new(decoded_original));
                 original_bytes = Some(bytes.clone());
                 filename = suggested; origin = SourceOrigin::Clipboard; has_alpha = alpha; source_changed = true;
                 Ok(())
             })(),
             Command::ApplyStampSettings(settings) => (|| {
-                let bytes = original_bytes.as_ref().ok_or("Нет исходного изображения для повторной обработки. Откройте изображение заново.")?.clone();
-                let alpha = admit_source(&mut document, &bytes, &filename, &settings, &cancelled)?;
+                let decoded = if let Some(decoded) = &original_decoded {
+                    decoded.clone()
+                } else {
+                    let bytes = original_bytes.as_ref().ok_or("Нет исходного изображения для повторной обработки. Откройте изображение заново.")?;
+                    Arc::new(decode_image(bytes).map_err(|error| error.to_string())?)
+                };
                 stamp_mode = settings["stampMode"].as_bool().unwrap_or(false);
+                let (bgra, alpha) = if stamp_mode {
+                    let prepared = prepare_stamp_bgra(decoded.width, decoded.height, &decoded.bgra, StampTraceOptions::from_json(&settings))?;
+                    stamp_binary = Some(prepared.clone());
+                    (prepared.bgra, false)
+                } else {
+                    stamp_binary = None;
+                    (decoded.bgra.clone(), decoded.has_alpha)
+                };
+                stamp_geometry = None;
+                let resolved = resolve_image_filename(&filename.to_string_lossy());
+                document.set_source(decoded.width, decoded.height, &bgra, alpha, resolved.shadow_control as f64)?;
+                document.commit_settings(&settings)?;
+                document.clear_committed_palette();
+                original_decoded = Some(decoded);
                 has_alpha = alpha;
                 committed_count = input_count(&settings, committed_count);
+                source_changed = true;
+                display = DisplayScene::default();
+                Ok(())
+            })(),
+            Command::ProcessStamp { options, vector_options, regions, trace_vectors } => (|| {
+                if cancelled.load(Ordering::Acquire) { return Err(CANCEL_TASK.into()); }
+                let decoded = if let Some(decoded) = &original_decoded {
+                    decoded.clone()
+                } else {
+                    let bytes = original_bytes.as_ref().ok_or("Нет исходного изображения для обработки штампа.")?;
+                    let d = Arc::new(decode_image(bytes).map_err(|error| error.to_string())?);
+                    original_decoded = Some(d.clone());
+                    d
+                };
+                stamp_mode = true;
+                if cancelled.load(Ordering::Acquire) { return Err(CANCEL_TASK.into()); }
+                if trace_vectors {
+                    let (binary, geometry) = trace_stamp_with_regions(
+                        decoded.width,
+                        decoded.height,
+                        &decoded.bgra,
+                        options,
+                        vector_options,
+                        &regions,
+                        Some(&mut progress),
+                    )?;
+                    if cancelled.load(Ordering::Acquire) { return Err(CANCEL_TASK.into()); }
+                    let resolved = resolve_image_filename(&filename.to_string_lossy());
+                    document.set_source(binary.width, binary.height, &binary.bgra, false, resolved.shadow_control as f64)?;
+                    stamp_binary = Some(binary);
+                    stamp_geometry = Some(geometry);
+                } else {
+                    let binary = prepare_stamp_with_regions(decoded.width, decoded.height, &decoded.bgra, options, &regions)?;
+                    if cancelled.load(Ordering::Acquire) { return Err(CANCEL_TASK.into()); }
+                    let resolved = resolve_image_filename(&filename.to_string_lossy());
+                    document.set_source(binary.width, binary.height, &binary.bgra, false, resolved.shadow_control as f64)?;
+                    stamp_binary = Some(binary);
+                    stamp_geometry = None;
+                }
+                has_alpha = false;
                 source_changed = true;
                 display = DisplayScene::default();
                 Ok(())
@@ -139,7 +273,25 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
                 _ => Err(format!("Unknown background editing action: {action}")),
             },
             Command::Export { path, options } => {
-                let result = export(&mut document, &path, &options, stamp_mode, &cancelled, &events);
+                let result = export(&mut document, stamp_geometry.as_ref(), &path, &options, stamp_mode, &cancelled, &events);
+                #[cfg(target_os = "wasi")]
+                let result = result.and_then(|()| crate::browser::download(&path));
+                result
+            },
+            Command::ExportStampPng { path, scale } => {
+                let result = (|| {
+                    if cancelled.load(Ordering::Acquire) { return Err(CANCEL_TASK.into()); }
+                    let state = document.state();
+                    let bytes = export_stamp_transparent_png(
+                        state.original.width,
+                        state.original.height,
+                        stamp_binary.as_ref().map(|b| b.bgra.as_slice()),
+                        stamp_geometry.as_ref().or_else(|| document.presentation_geometry().as_deref()),
+                        scale,
+                    )?;
+                    if cancelled.load(Ordering::Acquire) { return Err(CANCEL_TASK.into()); }
+                    std::fs::write(&path, bytes).map_err(|error| format!("Не удалось сохранить {}: {error}", path.display()))
+                })();
                 #[cfg(target_os = "wasi")]
                 let result = result.and_then(|()| crate::browser::download(&path));
                 result
@@ -154,7 +306,7 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
                 let prepared = (|| {
                     if cancelled.load(Ordering::Acquire) { return Err(CANCEL_TASK.into()); }
                     let file = crate::drag_result::DragFile::create(&directory, &filename, format)?;
-                    export(&mut document, file.path(), &options, stamp_mode, &cancelled, &events)?;
+                    export(&mut document, stamp_geometry.as_ref(), file.path(), &options, stamp_mode, &cancelled, &events)?;
                     if cancelled.load(Ordering::Acquire) { return Err(CANCEL_TASK.into()); }
                     Ok(Arc::new(file))
                 })();
@@ -188,7 +340,10 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
             },
             Command::Batch { queue, profile, options } => {
                 original_bytes = None;
+                original_decoded = None;
                 original_source = None;
+                stamp_binary = None;
+                stamp_geometry = None;
                 let settings = openvector::settings_profile::batch_profile_controls(&profile);
                 let mut selected_profile = profile.clone();
                 let mut last_was_load = false;
@@ -264,7 +419,7 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
                 source = Some(Bitmap { width: original.width, height: original.height, bgra: original.bgra.clone() }.into_render_image());
             }
             let alpha_type = document.source_alpha_type();
-            match presentation(&document, &filename, origin, has_alpha, alpha_type, committed_count, source.as_ref().expect("loaded source"), original_source.as_ref(), &mut display, refresh_vectors) {
+            match presentation(&document, stamp_geometry.as_ref(), &filename, origin, has_alpha, alpha_type, committed_count, source.as_ref().expect("loaded source"), original_source.as_ref(), &mut display, refresh_vectors) {
                 Ok(view) => { if events.send(Event::Document(view)).is_err() { return false; } result }
                 Err(error) => result.and(Err(error)),
             }
@@ -288,12 +443,7 @@ fn admit_source(document: &mut ImageDocument, bytes: &[u8], name: &Path, setting
     if cancelled.load(Ordering::Acquire) { return Err(CANCEL_TASK.into()); }
     let stamp_mode = settings["stampMode"].as_bool().unwrap_or(false);
     let (bgra, has_alpha) = if stamp_mode {
-        let options = StampTraceOptions {
-            threshold: settings["stampThreshold"].as_i64().unwrap_or(128).clamp(0, 255) as u8,
-            minimum_component_pixels: settings["stampMinimumPixels"].as_u64().unwrap_or(0).min(1_000_000) as usize,
-            invert: settings["stampInvert"].as_bool().unwrap_or(false),
-            thickness_pixels: settings["stampThicknessPixels"].as_i64().unwrap_or(0).clamp(-32, 32) as i32,
-        };
+        let options = StampTraceOptions::from_json(settings);
         let prepared = prepare_stamp_bgra(decoded.width, decoded.height, &decoded.bgra, options)?;
         (prepared.bgra, false)
     } else {
@@ -380,14 +530,14 @@ struct DisplayScene {
 }
 
 impl DisplayScene {
-    fn update(&mut self, document: &ImageDocument, hidden_regions: &[usize], refresh: bool) -> Result<(), String> {
+    fn update(&mut self, document: &ImageDocument, stamp_geometry: Option<&FittedGeometry>, hidden_regions: &[usize], refresh: bool) -> Result<(), String> {
         let state = document.state();
-        let fitting = state.fitting.as_ref().filter(|fitting| fitting.complete);
-        let replace = fitting.is_some() && (refresh || !self.current_available);
+        let has_geometry = stamp_geometry.is_some() || state.fitting.as_ref().is_some_and(|fitting| fitting.complete);
+        let replace = has_geometry && (refresh || !self.current_available);
         if replace {
-            self.geometry = document.presentation_geometry().map(|geometry| geometry.into_owned());
+            self.geometry = stamp_geometry.cloned().or_else(|| document.presentation_geometry().map(|geometry| geometry.into_owned()));
         }
-        self.current_available = fitting.is_some();
+        self.current_available = has_geometry;
         let hidden: Vec<i64> = hidden_regions.iter().map(|&region| region as i64).collect();
         if !replace && hidden == self.hidden { return Ok(()); }
         let Some(geometry) = &self.geometry else { return Ok(()); };
@@ -407,7 +557,7 @@ impl DisplayScene {
     }
 }
 
-fn presentation(document: &ImageDocument, filename: &Path, origin: SourceOrigin, has_alpha: bool, source_alpha_type: u8, committed_count: i32, source: &Arc<gpui::RenderImage>, original_source: Option<&Arc<gpui::RenderImage>>, display: &mut DisplayScene, refresh_vectors: bool) -> Result<DocumentView, String> {
+fn presentation(document: &ImageDocument, stamp_geometry: Option<&FittedGeometry>, filename: &Path, origin: SourceOrigin, has_alpha: bool, source_alpha_type: u8, committed_count: i32, source: &Arc<gpui::RenderImage>, original_source: Option<&Arc<gpui::RenderImage>>, display: &mut DisplayScene, refresh_vectors: bool) -> Result<DocumentView, String> {
     let state = document.state();
     let mut editor = document.editing_state();
     let background = document.background_state();
@@ -423,7 +573,7 @@ fn presentation(document: &ImageDocument, filename: &Path, origin: SourceOrigin,
                 Ok::<_, String>(Bitmap { width: segmentation.width, height: segmentation.height, bgra }.into_render_image())
             }).transpose()?
         } else { None };
-    display.update(document, &background.hidden_regions, refresh_vectors)?;
+    display.update(document, stamp_geometry, &background.hidden_regions, refresh_vectors)?;
     let (vectors, removed) = if display.current_available {
         (display.vectors.clone(), display.removed.clone())
     } else { (None, None) };
@@ -446,12 +596,12 @@ fn presentation(document: &ImageDocument, filename: &Path, origin: SourceOrigin,
         } })
 }
 
-fn export(document: &mut ImageDocument, path: &Path, options: &Value, stamp_mode: bool, cancelled: &AtomicBool, events: &mpsc::Sender<Event>) -> Result<(), String> {
+fn export(document: &mut ImageDocument, stamp_geometry: Option<&FittedGeometry>, path: &Path, options: &Value, stamp_mode: bool, cancelled: &AtomicBool, events: &mpsc::Sender<Event>) -> Result<(), String> {
     if stamp_mode && path.extension().is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("svg")) {
         if cancelled.load(Ordering::Acquire) { return Err(CANCEL_TASK.into()); }
         let state = document.state();
-        let geometry = document.presentation_geometry();
-        let geometry = geometry.as_ref().ok_or("Сначала завершите трассировку макета штампа.")?;
+        let doc_geo = if stamp_geometry.is_none() { document.presentation_geometry() } else { None };
+        let geometry = stamp_geometry.or(doc_geo.as_deref()).ok_or("Сначала завершите трассировку макета штампа.")?;
         let input = VectorOutputInput::new(geometry, state.original.width as i64, state.original.height as i64);
         let svg = openvector::svg::export_stamp_svg(&input).map_err(|error| error.to_string())?;
         if cancelled.load(Ordering::Acquire) { return Err(CANCEL_TASK.into()); }

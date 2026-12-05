@@ -1,5 +1,5 @@
 use crate::{Arguments,Result,read_bytes,read_json,print_json,recent_index};
-use openvector::{palette::CoreSession,image_document::{ImageDocument,TaskResult,AutomaticSelection,DocumentSnapshot},profile_palette::PaletteRuntime,saved_profiles::{SavedAdvancedProfiles,RecentBasicProfiles},settings_profile::{SettingsProfile,default_batch_profile,default_selected_profile,batch_profile_controls,apply_advanced_profile,apply_basic_profile,run_advanced_profile,run_basic_profile},batch_queue::{BatchQueue,OverwriteDecision},batch_runner::{BatchRunner,read_batch_configuration},bitmap_export::{BitmapExportInput,BitmapExportOptions,BitmapExportError,BitmapFormat}};
+use openvector::{palette::CoreSession,image_document::{ImageDocument,TaskResult,AutomaticSelection,DocumentSnapshot},profile_palette::PaletteRuntime,saved_profiles::{SavedAdvancedProfiles,RecentBasicProfiles},settings_profile::{SettingsProfile,default_batch_profile,default_selected_profile,batch_profile_controls,apply_advanced_profile,apply_basic_profile,run_advanced_profile,run_basic_profile},batch_queue::{BatchQueue,OverwriteDecision},batch_runner::{BatchRunner,read_batch_configuration},bitmap_export::{BitmapExportInput,BitmapExportOptions,BitmapExportError,BitmapFormat},pdf_input::{is_pdf,rasterize_pdf_page},stamp_trace::{StampRegion,StampTraceOptions,StampVectorOptions,export_stamp_transparent_png,trace_stamp_with_regions},svg::export_stamp_svg,vector_output::VectorOutputInput};
 use serde_json::{json,Value};
 use std::{path::{Path,PathBuf,Component},io::{Write,IsTerminal},fs::OpenOptions,sync::atomic::Ordering};
 struct ProfileChoice{list:SavedAdvancedProfiles,filename:String,profile:SettingsProfile}
@@ -83,15 +83,30 @@ fn storage_paths_collide(a:&str,b:&str)->Result<bool>{
         Err(error)=>Err(error.to_string()),
     }
 }
-fn source(document:&mut ImageDocument,filename:&str,encoded:&[u8],shrink:bool)->Result<String>{let metadata=openvector::image_input::resolve_image_filename(filename);let decoded=openvector::image_input::decode_image(encoded).map_err(|e|e.to_string())?;document.set_source(decoded.width,decoded.height,&decoded.bgra,decoded.has_alpha,metadata.shadow_control as f64)?;drop(decoded);if shrink{document.shrink_source();}Ok(metadata.extension)}
+fn source_decoded(filename:&str,encoded:&[u8],pdf_page:usize,pdf_dpi:u32)->Result<(openvector::pixel_input::DecodedImage,String),String>{
+    if is_pdf(encoded){
+        let decoded=rasterize_pdf_page(encoded,pdf_page,pdf_dpi)?;
+        return Ok((decoded,".png".into()));
+    }
+    let metadata=openvector::image_input::resolve_image_filename(filename);
+    let decoded=openvector::image_input::decode_image(encoded).map_err(|e|e.to_string())?;
+    Ok((decoded,metadata.extension))
+}
+fn source(document:&mut ImageDocument,filename:&str,encoded:&[u8],shrink:bool)->Result<String,String>{let metadata=openvector::image_input::resolve_image_filename(filename);let decoded=openvector::image_input::decode_image(encoded).map_err(|e|e.to_string())?;document.set_source(decoded.width,decoded.height,&decoded.bgra,decoded.has_alpha,metadata.shadow_control as f64)?;drop(decoded);if shrink{document.shrink_source();}Ok(metadata.extension)}
 fn export_options(args:&Arguments)->Value{
     let mut options=json!({});
     for (flag,key) in [("layout","layout"),("dxf-mode","curveMode")]{if let Some(value)=args.get(flag){options[key]=json!(value);}}
     for (flag,key) in [("thin-stroke","thinStroke"),("compact","compact")]{if args.flag(flag){options[key]=json!(true);}}
     options
 }
+fn parse_i32_arg(args:&Arguments,name:&str,default:i32,min:i32,max:i32)->Result<i32>{
+    let Some(raw)=args.get(name) else{return Ok(default)};
+    let v=raw.trim().parse::<i32>().map_err(|_|format!("--{name} must be an integer from {min} through {max}."))?;
+    if !(min..=max).contains(&v){return Err(format!("--{name} must be an integer from {min} through {max}."));}
+    Ok(v)
+}
 pub fn vectorize(args:&[String])->Result<()>{
-    let args=Arguments::parse(args,&["output","format","filename","edits","profile","profiles-file","recent-file","recent-index","scale","layout","dxf-mode"],&["force","flatten","thin-stroke","compact","shrink-source"])?;
+    let args=Arguments::parse(args,&["output","format","filename","edits","profile","profiles-file","recent-file","recent-index","scale","layout","dxf-mode","stamp-threshold","stamp-min-pixels","stamp-thickness","stamp-adaptive-block","stamp-adaptive-bias","stamp-denoise","stamp-contrast","stamp-sharpness","stamp-repair","stamp-contour-smoothing","stamp-smoothness","stamp-curve-complexity","stamp-regions","pdf-page","pdf-dpi"],&["force","flatten","thin-stroke","compact","shrink-source","stamp","stamp-invert","stamp-preserve-details","stamp-adaptive"])?;
     if args.positionals.len()!=1{return Err("Choose exactly one input image. Use vectorize --help for syntax.".into())}
     let input=&args.positionals[0];
     if input=="-"&&args.get("filename").is_none_or(str::is_empty){return Err("Binary stdin requires --filename with the source image name.".into())}
@@ -114,8 +129,59 @@ pub fn vectorize(args:&[String])->Result<()>{
         if let Some(file)=args.get("profiles-file"){if storage_paths_collide(file,output)?{return Err("Profile storage and output must be different files.".into())}}
         if let Some(file)=args.get("recent-file"){if storage_paths_collide(file,output)?{return Err("Recent settings storage and output must be different files.".into())}}
     }
-    let (mut recent,recent_replay)=recent_store(&args)?;let choice=profile(&args)?;let encoded=read_bytes(input)?;let mut document=ImageDocument::new(CoreSession::default());
-    let mut extension=source(&mut document,if input=="-"{args.get("filename").unwrap()}else{input},&encoded,args.flag("shrink-source"))?;
+    let (mut recent,recent_replay)=recent_store(&args)?;let choice=profile(&args)?;let encoded=read_bytes(input)?;
+    let pdf_page=parse_i32_arg(&args,"pdf-page",1,1,10000)? as usize - 1;
+    let pdf_dpi=parse_i32_arg(&args,"pdf-dpi",300,72,1200)? as u32;
+    let stamp_requested=args.flag("stamp")||args.flag("stamp-invert")||args.flag("stamp-preserve-details")||args.flag("stamp-adaptive")
+        ||["stamp-threshold","stamp-min-pixels","stamp-thickness","stamp-regions","stamp-denoise","stamp-contrast","stamp-sharpness","stamp-repair","stamp-contour-smoothing"].iter().any(|k|args.get(k).is_some());
+    if stamp_requested{
+        if bitmap.is_some()&&format!="png"{return Err("Stamp mode supports SVG and transparent PNG output.".into());}
+        if bitmap.is_none()&&format!="svg"{return Err("Stamp mode supports SVG and transparent PNG output.".into());}
+        let block=parse_i32_arg(&args,"stamp-adaptive-block",31,5,151)? as usize;
+        let stamp_options=StampTraceOptions{
+            threshold:parse_i32_arg(&args,"stamp-threshold",128,0,255)? as u8,
+            minimum_component_pixels:parse_i32_arg(&args,"stamp-min-pixels",0,0,1_000_000)? as usize,
+            invert:args.flag("stamp-invert"),
+            thickness_pixels:parse_i32_arg(&args,"stamp-thickness",0,-32,32)?,
+            preserve_small_details:args.flag("stamp-preserve-details"),
+            adaptive_threshold:args.flag("stamp-adaptive"),
+            adaptive_block_size:if block%2==0{block+1}else{block},
+            adaptive_bias:parse_i32_arg(&args,"stamp-adaptive-bias",10,-60,60)?,
+            denoise:parse_i32_arg(&args,"stamp-denoise",0,0,3)? as u8,
+            contrast:parse_i32_arg(&args,"stamp-contrast",0,-100,100)?,
+            sharpness:parse_i32_arg(&args,"stamp-sharpness",0,0,100)?,
+            repair_lines:parse_i32_arg(&args,"stamp-repair",0,0,4)?,
+            contour_smoothing:parse_i32_arg(&args,"stamp-contour-smoothing",0,0,3)? as u8,
+        };
+        let vector_options=StampVectorOptions{
+            smoothness:parse_i32_arg(&args,"stamp-smoothness",4,1,12)?,
+            curve_complexity:parse_i32_arg(&args,"stamp-curve-complexity",8,1,12)?,
+            detect_corners:true,
+            smoothing_anti_alias:false,
+        };
+        let regions:Vec<StampRegion>=if let Some(path)=args.get("stamp-regions"){
+            serde_json::from_value(read_json(path)?).map_err(|e|format!("Invalid --stamp-regions JSON: {e}"))?
+        }else{Vec::new()};
+        let source_name=if input=="-"{args.get("filename").unwrap()}else{input};
+        let (decoded,_)=source_decoded(source_name,&encoded,pdf_page,pdf_dpi)?;
+        let (binary,geometry)=trace_stamp_with_regions(decoded.width,decoded.height,&decoded.bgra,stamp_options,vector_options,&regions,None)?;
+        let bytes=if format=="png"{
+            export_stamp_transparent_png(binary.width,binary.height,Some(&binary.bgra),Some(&geometry),scale)?
+        }else{
+            export_stamp_svg(&VectorOutputInput::new(&geometry,binary.width as i64,binary.height as i64)).map_err(|e|e.to_string())?.into_bytes()
+        };
+        if let Some(output)=output{let mut options=OpenOptions::new();options.write(true);if args.flag("force"){options.create(true).truncate(true);}else{options.create_new(true);}options.open(output).and_then(|mut f|f.write_all(&bytes)).map_err(|e|e.to_string())?;}else{std::io::stdout().write_all(&bytes).map_err(|e|e.to_string())?;}
+        return Ok(());
+    }
+    let mut document=ImageDocument::new(CoreSession::default());
+    let mut extension=if is_pdf(&encoded){
+        let (decoded,ext)=source_decoded(if input=="-"{args.get("filename").unwrap()}else{input},&encoded,pdf_page,pdf_dpi)?;
+        document.set_source(decoded.width,decoded.height,&decoded.bgra,decoded.has_alpha,-1.0)?;
+        if args.flag("shrink-source"){document.shrink_source();}
+        ext
+    }else{
+        source(&mut document,if input=="-"{args.get("filename").unwrap()}else{input},&encoded,args.flag("shrink-source"))?
+    };
     if std::io::stderr().is_terminal(){eprintln!("Vectorizing image...");}
     // Each invocation is a fresh session. Replays replace the selected profile;
     // automatic and edit-plan selections update it as the GUI controller does.

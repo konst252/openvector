@@ -16,38 +16,38 @@ Turn monochrome and near-monochrome raster artwork into a clean, black, transpar
 
 ## Tracing controls
 
-- Brightness threshold for converting gray pixels to black/white (implemented in `stamp_trace::threshold_bgra`).
-- Speckle removal, with conservative defaults so dots and small lettering details are retained.
-- Corner smoothing.
-- Curve fitting / node optimization.
+- Brightness threshold for converting gray pixels to black/white (`stamp_trace::prepare_stamp_bgra`).
+- Speckle removal, with optional `preserve_small_details` so punctuation and small lettering details near strokes are kept while distant noise specks are removed.
+- Corner smoothing and curve fitting (`StampVectorOptions`: `smoothness`, `curve_complexity`, `detect_corners`).
 - Invert source.
-- Element-width correction (expand/shrink filled black regions) is implemented as circular morphological dilation/erosion in source pixels; because physical document size is intentionally not set in this app, the control is source-pixel based, not millimetres.
-- `stamp_trace::prepare_stamp_bgra` combines thresholding, speckle removal, inversion and width correction into one preprocessing call.
-- The image-admission worker invokes this pipeline when `stampMode=true`, reading `stampThreshold`, `stampMinimumPixels`, `stampInvert` and `stampThicknessPixels` from command settings. The GUI exposes these controls, including direct numeric entry.
-- The worker retains the original encoded bytes for the current single image (including clipboard imports). The **Apply settings** action reruns admission from those original bytes, so changing a threshold or disabling stamp mode does not repeatedly process an already modified raster. Reset and batch-mode entry release the retained source bytes.
-- Reprocessing refreshes the source image presented to the GUI. A separate debounced live preview is not implemented yet.
+- Element-width correction (expand/shrink filled black regions) implemented via O(W×H) exact squared Euclidean distance transform in source pixels (`-32..=32`).
+- Opt-in additional filters (disabled by default): local integral-image adaptive thresholding, median background denoise, contrast, sharpening, broken-line repair (morphological closing), and binary contour smoothing.
+- The worker retains the decoded original raster for the current single image (including clipboard and PDF imports) so repeated parameter adjustments always reprocess from the original pixels.
+- Debounced (180ms) background processing with cancellation keeps the UI responsive during rapid slider adjustments.
 
 ## Lettering and regions
 
-- Rectangle and freehand region selection (not implemented yet).
-- Independent settings per selected region.
+- Rectangular region selection directly on the canvas (`Область` tool).
+- Independent per-region preprocessing options (`threshold`, `minimum_component_pixels`, `preserve_small_details`, `invert`, `thickness_pixels`, and advanced filters) plus optional per-region curve smoothing/fitting (`smoothness`, `curve_complexity`, `detect_corners`).
+- Highlighted/isolated region inspection and one-click zoom to region.
 - Preserve the original letter shapes; do not OCR and replace text with fonts.
-- Merge all traced regions into one compound vector path at export, retaining holes/counters.
+- Merge all traced regions into one `FittedGeometry` (`merge_fitted_geometries`) and export one compound `<path fill="#000000" fill-rule="evenodd">` SVG retaining holes/counters.
 
 ## Preview and interaction
 
-- Original and result panes side by side (not implemented yet).
-- Independent zoom/pan, with a way to synchronize them.
-- Overlay mode: source below, vector above; adjustable vector color and opacity (not implemented yet).
-- Live preview with debouncing/cancellation so rapid slider movement does not freeze the UI (not implemented yet).
-- Undo/redo and explicit restore-to-original-trace action.
+- Three comparison modes sharing synchronized zoom and pan:
+  1. **Рядом (Side-by-side)**: original on the left, processed raster + traced vector result on the right.
+  2. **Переключение (Toggle)**: instant toggle (button or `Space`) between original and result.
+  3. **Наложение (Overlay)**: traced vector overlaid on original with selectable color, opacity slider (`0%–100%`), and quick original/vector visibility toggles.
+- Resizable right settings panel via draggable splitter.
+- Undo/redo stack (`Ctrl+Z` / `Ctrl+Y`), reset settings, and restore-to-original actions.
 
-## Output
+## Input and Output
 
-- SVG only in the first focused version.
-- Transparent background; black filled shapes.
-- One compound path element, no groups/layers, no raster images, no multicolor shapes.
-- Keep counters and internal holes in letters and artwork.
+- Raster formats: PNG, JPEG, BMP, TIFF, GIF.
+- PDF import (`pdf_input`): page count inspection and selectable page + rasterization DPI (150 / 300 / 600 DPI). On Windows uses built-in `Windows.Data.Pdf` WinRT API with no external DLLs; on Unix-like systems uses `pdftoppm` if available; WASI browser builds require PNG/raster conversion beforehand.
+- Export formats in Stamp Workspace: clean `#000000` compound-path SVG (`fill-rule="evenodd"`, transparent background, no embedded raster/groups/gradients) and transparent-background PNG preview (`export_stamp_transparent_png`).
+- CLI (`openvector-cli vectorize`) exposes parity flags (`--stamp`, `--stamp-threshold`, `--stamp-min-pixels`, `--stamp-preserve-details`, `--stamp-invert`, `--stamp-thickness`, `--stamp-adaptive`, `--stamp-regions`, `--pdf-page`, `--pdf-dpi`, etc.).
 
 ## Out of scope for the focused UI
 

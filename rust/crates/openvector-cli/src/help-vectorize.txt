@@ -22,6 +22,25 @@ Automatically convert a PNG, BMP, JPEG, GIF or TIFF image to vector paths.
       --recent-index <n>  Replay visible recent entry n (zero-based) instead of
                         automatic mode. Needs --recent-file; not with --profile.
   -f, --force           Replace an existing output file.
+      --stamp           Enable monochrome stamp preparation mode (SVG or transparent PNG).
+      --stamp-threshold <0..255>   Brightness threshold (default: 128).
+      --stamp-min-pixels <n>       Remove speckles smaller than n pixels.
+      --stamp-preserve-details     Keep small details near larger strokes.
+      --stamp-invert               Invert black and white polarity.
+      --stamp-thickness <-32..32>  Thicken (+) or thin (-) strokes in pixels.
+      --stamp-adaptive             Use local adaptive thresholding.
+      --stamp-adaptive-block <n>   Odd window size for adaptive threshold (5..151).
+      --stamp-adaptive-bias <n>    Bias subtracted from local mean (-60..60).
+      --stamp-denoise <0..3>       Pre-threshold median noise suppression.
+      --stamp-contrast <-100..100> Contrast adjustment before thresholding.
+      --stamp-sharpness <0..100>   Unsharp-mask sharpening strength.
+      --stamp-repair <0..4>        Bridge broken lines (morphological closing radius).
+      --stamp-contour-smoothing <0..3>  Pre-trace binary contour smoothing.
+      --stamp-smoothness <1..12>   Vector contour smoothness (default: 4).
+      --stamp-curve-complexity <1..12>  Bezier curve complexity (default: 8).
+      --stamp-regions <path>       JSON array of independent StampRegion definitions.
+      --pdf-page <n>               1-based PDF page index (default: 1).
+      --pdf-dpi <72..1200>         PDF rasterization DPI (default: 300).
   -h, --help            Show this help.
 
 Edit actions: undo, redo, revert, begin, commit, restore-committed, leave,

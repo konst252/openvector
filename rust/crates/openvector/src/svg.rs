@@ -35,15 +35,20 @@ pub fn serialize_stamp_svg(input: &VectorOutputInput<'_>, output: &mut dyn TextO
     output.write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n", true)?;
     output.write(&format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}pt\" height=\"{}pt\" viewBox=\"0 0 {} {}\">\n",
         options.output_width, options.output_height, options.width, options.height), false)?;
-    let mut writer = StampSvgWriter { output, coordinates: HashMap::new() };
-    writer.output.write("<path fill=\"#000000\" fill-rule=\"evenodd\" d=\"", false)?;
-    walk_vector_output(stamp_input.geometry, &options, &mut writer)?;
-    writer.output.write("\"/>\n</svg>\n", true)
+    let has_black = stamp_input.geometry.regions.iter().any(|r| r.bgra[3] > 10 && r.bgra[0] < 128 && r.bgra[1] < 128 && r.bgra[2] < 128);
+    if has_black {
+        let mut writer = StampSvgWriter { output, coordinates: HashMap::new(), started: false };
+        writer.output.write("<path fill=\"#000000\" fill-rule=\"evenodd\" d=\"", false)?;
+        walk_vector_output(stamp_input.geometry, &options, &mut writer)?;
+        writer.output.write("\"/>\n", false)?;
+    }
+    output.write("</svg>\n", true)
 }
 
 struct StampSvgWriter<'a> {
     output: &'a mut dyn TextOutput,
     coordinates: HashMap<u64, String>,
+    started: bool,
 }
 impl StampSvgWriter<'_> {
     fn coordinate(&mut self, value: f64) -> &str {
@@ -58,7 +63,9 @@ impl StampSvgWriter<'_> {
     }
     fn start(&mut self, kind: u8) -> Result<(), VectorOutputError> {
         if kind == START_HOLE { self.output.write(" Z", false)?; }
-        if kind != START_CONTINUE { self.output.write(" M", false)?; }
+        if kind != START_CONTINUE {
+            if self.started { self.output.write(" M", false)?; } else { self.output.write("M", false)?; self.started = true; }
+        }
         Ok(())
     }
 }
@@ -195,7 +202,7 @@ mod tests {
         let input = VectorOutputInput::new(&geometry, 12, 12);
         let svg = export_stamp_svg(&input).unwrap();
         assert_eq!(svg.matches("<path ").count(), 1);
-        assert_eq!(svg.matches(" M ").count(), 3);
+        assert_eq!(svg.matches("M ").count(), 3);
         assert!(svg.contains("fill-rule=\"evenodd\""));
     }
 

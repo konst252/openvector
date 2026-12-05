@@ -1,6 +1,13 @@
 use std::{path::PathBuf, sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc}};
 use std::{sync::OnceLock, thread};
-use openvector::{batch_queue::{BatchQueue, BatchSnapshot, OverwriteDecision}, document_controls::DocumentSettings, image_document::ImageDocument, palette::CoreSession};
+use openvector::{
+    batch_queue::{BatchQueue, BatchSnapshot, OverwriteDecision},
+    document_controls::DocumentSettings,
+    image_document::ImageDocument,
+    palette::CoreSession,
+    pdf_input::PdfInfo,
+    stamp_trace::{StampRegion, StampTraceOptions, StampVectorOptions},
+};
 use gpui::RenderImage;
 use serde_json::Value;
 use crate::viewer::paint::Scene;
@@ -71,9 +78,19 @@ pub struct DocumentView {
 #[derive(Clone, Debug)]
 pub enum Command {
     Open { path: PathBuf, settings: Value },
+    InspectPdf { path: PathBuf },
+    OpenPdfPage { path: PathBuf, bytes: Arc<Vec<u8>>, page_index: usize, dpi: u32, settings: Value },
     PasteImage { bytes: Arc<Vec<u8>>, directory: PathBuf, settings: Value },
     /// Rebuild the current source from its retained original bytes using stamp controls.
     ApplyStampSettings(Value),
+    /// Run stamp preprocessing, region compositing, and vector tracing in one worker step.
+    ProcessStamp {
+        options: StampTraceOptions,
+        vector_options: StampVectorOptions,
+        regions: Vec<StampRegion>,
+        trace_vectors: bool,
+    },
+    ExportStampPng { path: PathBuf, scale: f64 },
     Reset(Value),
     Commit(Value),
     /// One-time Mode admission, before the selected processing/navigation command.
@@ -95,6 +112,7 @@ pub enum Command {
 #[derive(Debug)]
 pub enum Event {
     Progress { stage: String, percent: f64 },
+    PdfInspected { path: PathBuf, bytes: Arc<Vec<u8>>, info: Result<PdfInfo, String> },
     Document(DocumentView),
     DocumentCleared,
     SourcePrepared,
