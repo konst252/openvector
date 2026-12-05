@@ -1107,7 +1107,7 @@ impl OpenVectorApp {
             .child(div().text_color(rgb(theme::MUTED)).child("Рабочий режим для чёрно-белых макетов под лазерную гравировку. Исходное изображение сохраняется отдельно от результата обработки."))
             .child(section("1. Исходное изображение"))
             .child(self.control("stamp-open", "Открыть изображение", !self.busy, false, Action::Open, cx))
-            .when(self.document.is_none(), |body| body.child(hint(div().child("Сначала загрузите PNG, JPEG, BMP или TIFF. После загрузки здесь появятся параметры обработки."), "Можно также перетащить файл в окно программы.")))
+            .when(self.document.is_none(), |body| body.child(div().text_color(rgb(theme::MUTED)).child("Сначала загрузите PNG, JPEG, BMP или TIFF. Можно также перетащить файл в окно программы.")))
             .when(self.document.is_some(), |body| body
                 .child(div().text_color(rgb(theme::MUTED)).child(format!("Размер: {} × {} пикселей", self.document.as_ref().map_or(0, |d| d.width), self.document.as_ref().map_or(0, |d| d.height))))
                 .child(section("2. Чёрно-белая обработка"))
