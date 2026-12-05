@@ -52,6 +52,8 @@ pub struct DocumentView {
     pub settings: DocumentSettings,
     /// Shared worker-built source image; the UI never copies its full pixel buffer.
     pub source: Arc<RenderImage>,
+    /// Unprocessed source image retained for visual comparison in stamp workspace.
+    pub original_source: Option<Arc<RenderImage>>, 
     /// Segmentation layer, converted on the worker so each edit gesture moves
     /// its pixels into the viewer instead of copying them on the UI thread.
     pub segments: Option<Arc<RenderImage>>,
