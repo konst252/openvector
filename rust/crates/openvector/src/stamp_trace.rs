@@ -323,25 +323,25 @@ pub fn trace_binary_bgra(
 ) -> Result<FittedGeometry, String> {
     let mut document = ImageDocument::new(CoreSession::default());
     document.set_source(width, height, bgra, false, -1.0)?;
-    let input = json!({
-        "advanced": true,
-        "category": 1,
-        "quality": 0,
-        "antiAlias": false,
-        "paletteMode": 1,
-        "palette": [0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-        "paletteEncoding": "straight",
-        "backgroundMode": 1,
-        "background": [1.0, 1.0, 1.0, 1.0],
-        "complexity": 5,
-        "minimumPixels": 0,
-        "artifactRejection": 0,
-        "clusterColors": false,
-        "smoothness": vector_options.smoothness.clamp(1, 12),
-        "curveComplexity": vector_options.curve_complexity.clamp(1, 12),
-        "detectCorners": vector_options.detect_corners,
-        "smoothingAntiAlias": vector_options.smoothing_anti_alias,
-    });
+    let mut settings = crate::document_controls::DocumentSettings::default();
+    settings.advanced = true;
+    settings.category = 1;
+    settings.quality = 0;
+    settings.anti_alias = false;
+    settings.palette_mode = 1;
+    settings.palette = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+    settings.background_mode = 1;
+    settings.background = [1.0, 1.0, 1.0, 1.0];
+    settings.complexity = 5;
+    settings.minimum_pixels = 0;
+    settings.artifact_rejection = 0;
+    settings.cluster_colors = false;
+    settings.smoothness = vector_options.smoothness.clamp(1, 12);
+    settings.curve_complexity = vector_options.curve_complexity.clamp(1, 12);
+    settings.detect_corners = vector_options.detect_corners;
+    settings.smoothing_anti_alias = vector_options.smoothing_anti_alias;
+    let mut input = Value::Object(settings.to_json());
+    input["paletteEncoding"] = json!("straight");
     for stage in ["segmentation", "smoothing", "fitting"] {
         let result = document.run_task(stage, &input, observer.as_mut().map(|o| &mut **o as &mut DocumentObserver))?;
         if result.did_work && result.state.status == 2 {
