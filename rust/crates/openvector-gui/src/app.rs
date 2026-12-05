@@ -24,7 +24,7 @@ pub fn install_app_menu(cx: &mut App) {
 
 #[derive(Clone)]
 enum Action {
-    Open, PasteImage, ConfirmPaste(Arc<Vec<u8>>), ApplyStampSettings, Batch, BatchAdd, BatchRemove(usize), BatchStart, BatchFolder, BatchAutoColors,
+    Open, PasteImage, ConfirmPaste(Arc<Vec<u8>>), ApplyStampSettings, ToggleStampWorkspace, Batch, BatchAdd, BatchRemove(usize), BatchStart, BatchFolder, BatchAutoColors,
     Next, Back, Start, Automatic, Basic, Advanced,
     SourceSizing(bool),
     Set(&'static str, Value), Number(&'static str, i32), Toggle(&'static str),
@@ -96,6 +96,7 @@ pub struct OpenVectorApp {
     stamp_minimum_pixels: i32,
     stamp_invert: bool,
     stamp_thickness_pixels: i32,
+    stamp_workspace: bool,
     pub document: Option<DocumentView>,
     pub view: ViewerView,
     pub input: ViewerInput,
@@ -174,7 +175,7 @@ impl OpenVectorApp {
         let mut batch_queue = BatchQueue::new(&directory, &directory);
         batch_queue.export_directory = preferences.batch_directory.to_string_lossy().into_owned();
         let source_directory = preferences.source_directory.clone();
-        let app = Self { wizard, settings: selected.settings, stamp_mode: false, stamp_threshold: 128, stamp_minimum_pixels: 0, stamp_invert: false, stamp_thickness_pixels: 0, document: None, view: ViewerView::default(),
+        let app = Self { wizard, settings: selected.settings, stamp_mode: false, stamp_threshold: 128, stamp_minimum_pixels: 0, stamp_invert: false, stamp_thickness_pixels: 0, stamp_workspace: false, document: None, view: ViewerView::default(),
             input: ViewerInput::default(), status: initial_error.clone().unwrap_or_else(|| "Готово".into()),
             error: initial_error.is_some(), busy: false, batch: None, batch_log: Vec::new(),
             preferences, workflows, worker, pending: VecDeque::new(), pending_processing: 0, in_flight: None, destination: None, busy_since: None,
@@ -713,6 +714,7 @@ impl OpenVectorApp {
             Action::Open => self.choose_files(false, cx),
             Action::PasteImage => self.paste_image(cx),
             Action::ApplyStampSettings => self.enqueue(Command::ApplyStampSettings(self.task_input()), None, cx),
+            Action::ToggleStampWorkspace => { self.stamp_workspace = !self.stamp_workspace; if self.stamp_workspace { self.stamp_mode = true; } cx.notify(); },
             Action::ConfirmPaste(bytes) => { self.close_dialog(window, cx); self.import_clipboard(bytes, cx); }
             Action::Recent(path) => self.open(path, cx),
             Action::Batch => {
@@ -1095,6 +1097,29 @@ impl OpenVectorApp {
             .when(self.document.is_some() && self.batch.is_none(), |body| body
                 .child(self.primary("apply-stamp-settings", "Применить настройки", !self.busy, Action::ApplyStampSettings, cx)))
             .when(self.settings.advanced, |d| d.child(self.processing_controls(cx)))
+    }
+    /// Dedicated stamp-preparation workspace, separate from the legacy wizard.
+    /// Processing remains backed by the same document worker; this panel exposes
+    /// the stamp-specific controls in one place instead of hiding them in settings.
+    fn stamp_workspace_panel(&self, cx: &Context<Self>) -> Div {
+        div().w(px(360.0)).h_full().flex_none().flex().flex_col().gap_3().p_3().overflow_y_scroll()
+            .child(div().text_size(px(20.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Подготовка макета штампа"))
+            .child(div().text_color(rgb(theme::MUTED)).child("Рабочий режим для чёрно-белых макетов под лазерную гравировку. Исходное изображение сохраняется отдельно от результата обработки."))
+            .child(section("1. Исходное изображение"))
+            .child(self.control("stamp-open", "Открыть изображение", !self.busy, false, Action::Open, cx))
+            .when(self.document.is_none(), |body| body.child(hint(div().child("Сначала загрузите PNG, JPEG, BMP или TIFF. После загрузки здесь появятся параметры обработки."), "Можно также перетащить файл в окно программы.")))
+            .when(self.document.is_some(), |body| body
+                .child(div().text_color(rgb(theme::MUTED)).child(format!("Размер: {} × {} пикселей", self.document.as_ref().map_or(0, |d| d.width), self.document.as_ref().map_or(0, |d| d.height))))
+                .child(section("2. Чёрно-белая обработка"))
+                .child(self.check("stampMode", "Включить режим штампа", self.stamp_mode, cx))
+                .child(self.number("stampThreshold", "Порог яркости", self.stamp_threshold, cx))
+                .child(self.number("stampMinimumPixels", "Удалять пятна меньше (пикс.)", self.stamp_minimum_pixels, cx))
+                .child(self.check("stampInvert", "Инвертировать чёрное и белое", self.stamp_invert, cx))
+                .child(self.number("stampThicknessPixels", "Изменение толщины линий (пикс.)", self.stamp_thickness_pixels, cx))
+                .child(self.primary("stamp-apply", "Пересчитать изображение", !self.busy, Action::ApplyStampSettings, cx))
+                .child(section("3. Дальнейшая векторизация"))
+                .child(div().text_color(rgb(theme::MUTED)).child("После настройки растра перейдите в обычный режим и выполните этапы векторизации. Экспорт SVG станет доступен после построения векторов."))
+                .child(self.control("stamp-continue", "Перейти к векторизации", !self.busy, false, Action::ToggleStampWorkspace, cx)))
     }
     fn processing_controls(&self, cx: &Context<Self>) -> Div {
         div().flex().flex_col().gap_1()
@@ -1660,7 +1685,7 @@ impl OpenVectorApp {
             let title = if doc.origin == SourceOrigin::Clipboard { "[From clipboard]".into() } else { doc.filename.file_name().unwrap_or_default().to_string_lossy() };
             format!("{title}  ·  {} × {}", doc.width, doc.height)
         }).unwrap_or_default();
-        let content = if self.batch.is_some() { self.batch_panel(cx) } else { div().flex().size_full().min_h_0().child(self.viewer(cx)).child(self.wizard_panel(cx)) };
+        let content = if self.batch.is_some() { self.batch_panel(cx) } else { div().flex().size_full().min_h_0().child(self.viewer(cx)).child(if self.stamp_workspace { self.stamp_workspace_panel(cx) } else { self.wizard_panel(cx) }) };
         div().id("openvector").track_focus(&self.focus).key_context("OpenVector").size_full().relative().flex().flex_col()
             .font_family("Geist").text_size(px(theme::UI_FONT_SIZE)).text_color(rgb(theme::TEXT)).bg(rgb(theme::BACKGROUND))
             .on_key_down(cx.listener(Self::key_down)).on_key_up(cx.listener(Self::key_up))
@@ -1686,6 +1711,7 @@ impl OpenVectorApp {
                 .child(self.control("open", "Открыть", !self.busy, false, Action::Open, cx))
                 .child(self.control("batch", if self.batch.is_some() { "Одно изображение" } else { "Пакетная обработка" }, !self.busy, self.batch.is_some(), Action::Batch, cx))
                 .child(self.control("export", "Экспорт", !self.busy && self.batch.is_none() && self.document.as_ref().is_some_and(|doc| doc.vectors.is_some()), false, Action::Export, cx))
+                .child(self.control("stamp-workspace", if self.stamp_workspace { "Обычный режим" } else { "Подготовка штампа" }, !self.busy && self.batch.is_none(), self.stamp_workspace, Action::ToggleStampWorkspace, cx))
                 .child(div().flex_1())
                 .child(self.control("reset-application", "Сбросить настройки приложения", !self.busy, false, Action::Workflow(WorkflowAction::ResetApplication), cx))
                 .child(self.control("about", "О программе", !self.busy, false, Action::About, cx)))
