@@ -1,12 +1,12 @@
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
-use gpui::{prelude::*, Bounds, Context, Div, MouseButton, PathPromptOptions, RenderImage, Stateful, Window, canvas, div, img, px, rgba, rgb};
+use gpui::{prelude::*, Bounds, Context, Div, MouseButton, RenderImage, Stateful, Window, canvas, div, img, px, rgba, rgb};
 use openvector::{
     pdf_input::PdfInfo,
     stamp_trace::{StampRegion, StampTraceOptions, StampVectorOptions},
 };
 use crate::{
     controls::{group, hint, icon_button, primary_button, row, section, segmented},
-    jobs::{Command, DocumentView},
+    jobs::Command,
     theme,
     viewer::{
         geometry::{Axis, Point, Size, ViewerView},
@@ -606,7 +606,7 @@ impl OpenVectorApp {
         let prompt = cx.prompt_for_new_path(parent, Some(&suggested));
         cx.spawn_in(window, async move |this, cx| {
             let result = prompt.await;
-            let _ = this.update_in(cx, |app, window, cx| match result {
+            let _ = this.update_in(cx, |app, _window, cx| match result {
                 Ok(Ok(Some(path))) => {
                     if ext == "png" {
                         app.enqueue(Command::ExportStampPng { path, scale: 1.0 }, None, cx);
@@ -621,7 +621,6 @@ impl OpenVectorApp {
                 Ok(Err(error)) => app.fail(error.to_string(), cx),
                 Err(error) => app.fail(error.to_string(), cx),
             });
-            let _ = window;
         })
         .detach();
     }
@@ -873,7 +872,7 @@ impl OpenVectorApp {
                     .text_color(rgb(0xffffff))
                     .when(value, |d| d.child("✓")),
             )
-            .child(label)
+            .child(label.into())
     }
 
     pub(super) fn stamp_workspace_view(&mut self, cx: &Context<Self>) -> Div {
@@ -1422,7 +1421,7 @@ impl OpenVectorApp {
             .child(div().flex_1().min_h_0().flex().child(rail).child(content))
     }
 
-    fn stamp_navigator_rail(&self, cx: &Context<Self>) -> Div {
+    fn stamp_navigator_rail(&self, cx: &Context<Self>) -> Stateful<Div> {
         let enabled = self.document.is_some();
         let pad = |id: &'static str, icon: &'static str, name: &'static str, action: Action| {
             hint(
@@ -1530,6 +1529,7 @@ impl OpenVectorApp {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let view = self.view.clone();
+        let paint_view = view.clone();
         let paths = self.show_paths;
         let overlay_color = self.stamp.overlay_color;
         let overlay_opacity = self.stamp.overlay_opacity;
@@ -1559,9 +1559,9 @@ impl OpenVectorApp {
             move |bounds, _, window, _| {
                 if let Some(scene) = vectors {
                     if overlay_mode {
-                        scene.paint_overlay(bounds, &view, overlay_color, overlay_opacity, paths, window);
+                        scene.paint_overlay(bounds, &paint_view, overlay_color, overlay_opacity, paths, window);
                     } else {
-                        scene.paint(bounds, &view, paths, false, window);
+                        scene.paint(bounds, &paint_view, paths, false, window);
                     }
                 }
             },

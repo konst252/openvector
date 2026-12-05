@@ -282,11 +282,12 @@ fn processor(mut document: ImageDocument, mut committed_count: i32, events: mpsc
                 let result = (|| {
                     if cancelled.load(Ordering::Acquire) { return Err(CANCEL_TASK.into()); }
                     let state = document.state();
+                    let doc_geo = if stamp_geometry.is_none() { document.presentation_geometry() } else { None };
                     let bytes = export_stamp_transparent_png(
                         state.original.width,
                         state.original.height,
                         stamp_binary.as_ref().map(|b| b.bgra.as_slice()),
-                        stamp_geometry.as_ref().or_else(|| document.presentation_geometry().as_deref()),
+                        stamp_geometry.as_ref().or(doc_geo.as_deref()),
                         scale,
                     )?;
                     if cancelled.load(Ordering::Acquire) { return Err(CANCEL_TASK.into()); }
